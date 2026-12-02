@@ -118,3 +118,26 @@ def test_single_detector_keeps_legacy_payload_and_skips_run_detectors(monkeypatc
 
     assert "multi" not in payload
     assert payload["band"] == "low"
+
+
+def test_assetfeed_wrapper_preserves_core_result_and_cli_scope_notice(monkeypatch, capsys):
+    from unittest.mock import Mock
+    import requests
+    from backend import cli
+
+    text = "The research team carefully studied how cells transport molecules across membranes. " * 400
+    response = Mock()
+    response.json.return_value = {"data": {"status": "ok", "ai_fraction": 0.91}}
+    monkeypatch.setattr(requests, "post", Mock(return_value=response))
+    expected = aidet.run_detection(text, backend="api", service="assetfeed",
+                                  api_key="k", consent=True).to_dict()
+    wrapper = _make_wrapper([])
+    wrapper.ai_detection_backend = "api"
+    wrapper.ai_detection_service = "assetfeed"
+    wrapper.ai_detection_api_key = "k"
+    wrapper.ai_detection_consent = True
+    actual = asyncio.run(wrapper._run_ai_detection(text, "Paper"))
+    assert actual == expected
+
+    cli._print_human_report({"ai_detection": actual})
+    assert "first 3,000" in capsys.readouterr().out

@@ -215,6 +215,10 @@ def test_assetfeed_adapter_reads_ai_fraction(monkeypatch):
     assert calls["headers"]["Authorization"] == "Bearer k"
     assert r.overall_score == 0.91
     assert r.model_version == "api:assetfeed"
+    assert "first 3,000" in r.summary
+    assert "not necessarily the full manuscript" in r.summary
+    assert calls["json"]["text"] == base.prepared_text(LONG_PROSE)[0]
+    assert r.spans == []
 
 
 def test_assetfeed_unscored_status_is_inconclusive(monkeypatch):
@@ -226,6 +230,34 @@ def test_assetfeed_unscored_status_is_inconclusive(monkeypatch):
     r = run_detection(LONG_PROSE, backend="api", service="assetfeed",
                       api_key="k", consent=True)
     assert r.abstain_reason == "insufficient_signal"
+
+
+@pytest.mark.parametrize("payload", [
+    {"data": {"status": "not_english"}},
+    {"data": {"status": "ok", "ai_fraction": 91}},
+    {"data": {"status": "ok", "ai_fraction": None}},
+])
+def test_assetfeed_rejects_unscorable_or_invalid_results(monkeypatch, payload):
+    import requests
+    from unittest.mock import Mock
+
+    response = Mock()
+    response.json.return_value = payload
+    monkeypatch.setattr(requests, "post", Mock(return_value=response))
+    result = run_detection(LONG_PROSE, backend="api", service="assetfeed",
+                           api_key="k", consent=True)
+    assert result.band == base.BAND_INCONCLUSIVE
+    assert result.overall_score is None
+
+
+def test_assetfeed_http_failure_is_unavailable(monkeypatch):
+    import requests
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(requests, "post", Mock(side_effect=requests.Timeout))
+    result = run_detection(LONG_PROSE, backend="api", service="assetfeed",
+                           api_key="k", consent=True)
+    assert result.abstain_reason == "api_call_failed"
 
 
 def test_unknown_backend_is_graceful():
@@ -313,7 +345,8 @@ def test_llm_judge_standalone_capped_at_medium():
 def test_api_cost_estimate():
     assert base.estimate_api_cost("pangram", 2000) == 0.1
     assert base.estimate_api_cost("gptzero", 1000) == 0.015
-    assert base.estimate_api_cost("unknown", 1000) == 0.0
+    assert base.estimate_api_cost("unknown", 1000) is None
+    assert base.estimate_api_cost("assetfeed", 1000) is None
     assert base.estimate_api_cost("pangram", 0) == 0.0
 
 

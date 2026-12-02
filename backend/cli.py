@@ -700,6 +700,8 @@ def _print_human_report(output):
         score = ai.get("score")
         print(f"AI-text detection (advisory): band={band} score={score} "
               f"backend={ai.get('backend')}")
+        if ai.get("summary"):
+            print(f"  {ai['summary']}")
         # Multi-detector compare (R61): show each detector's OWN verdict — no
         # synthetic ensemble; an uninstalled detector shows no score.
         multi = ai.get("multi")

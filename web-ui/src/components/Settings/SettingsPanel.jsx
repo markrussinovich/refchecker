@@ -992,6 +992,13 @@ export default function SettingsPanel({ theme, onThemeChange }) {
                 <option value="gptzero">GPTZero</option>
                 <option value="assetfeed">AssetFeed</option>
               </select>
+              {aiDetection.service === 'assetfeed' && (
+                <p className="mt-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  English text only. The overall score covers at most approximately the first 3,000 words,
+                  not necessarily the full manuscript. Checks use credits; USD cost depends on your plan
+                  and is shown as unknown in the usage meter.
+                </p>
+              )}
             </div>
             <div>
               <div className="font-medium mb-1" style={{ color: 'var(--color-text-primary)' }}>API key</div>

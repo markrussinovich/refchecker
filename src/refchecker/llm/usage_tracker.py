@@ -68,19 +68,26 @@ _PRICES_PER_MILLION = [
 _PRICES_BY_LENGTH = sorted(_PRICES_PER_MILLION, key=lambda kv: -len(kv[0]))
 
 
-def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> float:
+def estimate_cost_usd(model: Optional[str], input_tokens: int, output_tokens: int) -> Optional[float]:
     """Cheap cost estimate from a model id and token counts.
 
-    Unknown models default to a middle-of-the-road rate so the badge isn't
-    silently zero for newly-released models.
+    Unknown LLM models use a fallback rate. External detectors have no token
+    rate; their caller must supply a USD estimate or leave the cost unknown.
     """
     m = (model or "").lower()
+    if m.startswith("api:"):
+        return None  # External detectors are not billed at LLM token rates.
     in_rate, out_rate = 1.0, 4.0
     for key, rates in _PRICES_BY_LENGTH:
         if key in m:
             in_rate, out_rate = rates
             break
     return (input_tokens * in_rate + output_tokens * out_rate) / 1_000_000.0
+
+
+def add_cost_usd(left: Optional[float], right: Optional[float]) -> Optional[float]:
+    """A total is unknown if any contributing call has an unknown cost."""
+    return None if left is None or right is None else float(left) + float(right)
 
 
 _lock = threading.Lock()
@@ -144,14 +151,14 @@ def record(
         })
         bucket["input_tokens"] += int(input_tokens)
         bucket["output_tokens"] += int(output_tokens)
-        bucket["cost_usd"] += float(cost)
+        bucket["cost_usd"] = add_cost_usd(bucket["cost_usd"], cost)
         bucket["calls"] += 1
         fb = bucket["by_flow"].setdefault(flow or "other", {
             "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "calls": 0,
         })
         fb["input_tokens"] += int(input_tokens)
         fb["output_tokens"] += int(output_tokens)
-        fb["cost_usd"] += float(cost)
+        fb["cost_usd"] = add_cost_usd(fb["cost_usd"], cost)
         fb["calls"] += 1
         if model:
             mb = bucket["by_model"].setdefault(model, {
@@ -159,7 +166,7 @@ def record(
             })
             mb["input_tokens"] += int(input_tokens)
             mb["output_tokens"] += int(output_tokens)
-            mb["cost_usd"] += float(cost)
+            mb["cost_usd"] = add_cost_usd(mb["cost_usd"], cost)
 
 
 def snapshot(check_id: Optional[str]) -> Dict:

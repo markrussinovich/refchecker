@@ -568,6 +568,10 @@ When enabled (Settings → AI Detection), each checked article's **body text** i
 | **LLM judge** | Reuses your configured LLM provider (OpenAI/ChatGPT/Anthropic/Google/Azure) with an anti-false-positive rubric | LLM tokens | Uncalibrated, so it is **hard-capped at "medium"** — it can never raise a standalone "high" |
 | **External API** | Pangram, GPTZero or AssetFeed | Per-word $ (AssetFeed: credits) | Requires an API key **and** explicit consent (your manuscript text is sent to a third party) |
 
+AssetFeed supports English text only. Its overall score covers at most approximately
+the first 3,000 words, not necessarily the full manuscript. It bills in credits;
+the usage meter reports its USD cost as unknown rather than free.
+
 The local model needs an inference runtime (`torch` + `transformers`) that is **not** bundled, to keep the desktop app small. Click **Install runtime** under Settings → AI Detection to fetch it on demand (installed into the app's data folder and used without a restart), or install it yourself with `pip install torch transformers`. The LLM-judge and External-API engines need no runtime.
 
 ### Multi-detector compare (RAID-leaderboard-informed roster)

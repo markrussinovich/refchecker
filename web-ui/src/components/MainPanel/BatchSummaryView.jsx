@@ -58,6 +58,7 @@ function Chip({ label, value, color, active, onClick, title }) {
 }
 
 function fmtUsd(n) {
+  if (n === null) return 'Cost unknown'
   if (!n && n !== 0) return '$0.00'
   return n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`
 }
@@ -552,7 +553,7 @@ export default function BatchSummaryView() {
                       </span>
                     )}
                     {isVerifiedClean && <span style={{ color: '#22c55e' }}>✓ clean</span>}
-                    {checkCost ? <span style={{ color: 'var(--color-text-muted)' }}>· {fmtUsd(checkCost)}</span> : null}
+                    {checkCost === null || checkCost > 0 ? <span style={{ color: 'var(--color-text-muted)' }}>· {fmtUsd(checkCost)}</span> : null}
                   </div>
                 </div>
                 {/* External view + Open buttons (v0.7.57). The

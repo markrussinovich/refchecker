@@ -100,11 +100,17 @@ class ApiBackend(DetectionBackend):
         band = band_from_probability(score)
         if band_rank(band) < band_rank(BAND_MEDIUM):
             spans = []
+        summary = f"{self.service} score {score:.2f}."
+        if self.service == "assetfeed":
+            summary += (
+                " Overall score covers at most approximately the first 3,000"
+                " words, not necessarily the full manuscript."
+            )
         return AIDetectionResult(
             band=band,
             overall_score=round(float(score), 3),
             confidence="medium",
-            summary=f"{self.service} score {score:.2f}.",
+            summary=summary,
             spans=spans[:8],
             backend_used=self.name,
             model_version=self.model_version,

@@ -39,6 +39,7 @@ function fmtTokens(n) {
 }
 
 function fmtCost(c) {
+  if (c === null) return 'Cost unknown'
   if (!c) return '$0.000'
   if (c < 0.01) return `$${c.toFixed(4)}`
   if (c < 1) return `$${c.toFixed(3)}`
@@ -123,7 +124,7 @@ export default function LLMUsageBadge({ checkId, isComplete }) {
       <span style={{ color: 'var(--color-text-secondary)' }}>LLM</span>
       <span>{fmtTokens(totalTokens)} tok</span>
       <span style={{ color: 'var(--color-success, #10b981)', fontWeight: 700 }}>
-        {fmtCost(usage?.cost_usd || 0)}
+        {fmtCost(usage ? usage.cost_usd : 0)}
       </span>
       {/* Live tick indicator while polling — fades when complete. */}
       {!isComplete && (
@@ -170,7 +171,7 @@ export default function LLMUsageBadge({ checkId, isComplete }) {
                   <span style={{ color: 'var(--color-text-muted)' }}>
                     {fmtTokens((v.input_tokens || 0) + (v.output_tokens || 0))}
                     {' · '}
-                    <span style={{ color: 'var(--color-success, #10b981)' }}>{fmtCost(v.cost_usd || 0)}</span>
+                    <span style={{ color: 'var(--color-success, #10b981)' }}>{fmtCost(v.cost_usd)}</span>
                   </span>
                 </div>
               ))}
@@ -184,13 +185,13 @@ export default function LLMUsageBadge({ checkId, isComplete }) {
               {modelEntries.map(([model, v]) => (
                 <div key={model} className="flex items-center justify-between gap-3">
                   <span style={{ wordBreak: 'break-all' }}>{model}</span>
-                  <span style={{ color: 'var(--color-text-muted)' }}>{fmtCost(v.cost_usd || 0)}</span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>{fmtCost(v.cost_usd)}</span>
                 </div>
               ))}
             </div>
           )}
           <div style={{ color: 'var(--color-text-muted)', marginTop: 6, fontSize: 10 }}>
-            Resets at the start of each new check. Cost is an estimate based on published per-million token rates.
+            Resets at the start of each new check. Cost is estimated from published rates; credit-priced services without a USD rate show an unknown cost.
           </div>
         </div>
       )}

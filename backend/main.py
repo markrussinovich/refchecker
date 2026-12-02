@@ -5490,7 +5490,7 @@ async def get_batch_llm_usage(
             continue
         agg["input_tokens"] += int(snap.get("input_tokens") or 0)
         agg["output_tokens"] += int(snap.get("output_tokens") or 0)
-        agg["cost_usd"] += float(snap.get("cost_usd") or 0.0)
+        agg["cost_usd"] = usage_tracker.add_cost_usd(agg["cost_usd"], snap.get("cost_usd", 0.0))
         agg["calls"] += int(snap.get("calls") or 0)
         for flow, sub in (snap.get("by_flow") or {}).items():
             fb = agg["by_flow"].setdefault(flow, {
@@ -5498,7 +5498,7 @@ async def get_batch_llm_usage(
             })
             fb["input_tokens"] += int(sub.get("input_tokens") or 0)
             fb["output_tokens"] += int(sub.get("output_tokens") or 0)
-            fb["cost_usd"] += float(sub.get("cost_usd") or 0.0)
+            fb["cost_usd"] = usage_tracker.add_cost_usd(fb["cost_usd"], sub.get("cost_usd", 0.0))
             fb["calls"] += int(sub.get("calls") or 0)
         for model, sub in (snap.get("by_model") or {}).items():
             mb = agg["by_model"].setdefault(model, {
@@ -5506,10 +5506,10 @@ async def get_batch_llm_usage(
             })
             mb["input_tokens"] += int(sub.get("input_tokens") or 0)
             mb["output_tokens"] += int(sub.get("output_tokens") or 0)
-            mb["cost_usd"] += float(sub.get("cost_usd") or 0.0)
+            mb["cost_usd"] = usage_tracker.add_cost_usd(mb["cost_usd"], sub.get("cost_usd", 0.0))
         if snap.get("cost_usd") or snap.get("input_tokens") or snap.get("output_tokens"):
             agg["per_check"][cid] = {
-                "cost_usd": snap.get("cost_usd") or 0.0,
+                "cost_usd": snap.get("cost_usd", 0.0),
                 "input_tokens": snap.get("input_tokens") or 0,
                 "output_tokens": snap.get("output_tokens") or 0,
                 "calls": snap.get("calls") or 0,
