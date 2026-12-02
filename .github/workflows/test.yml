@@ -28,7 +28,7 @@ jobs:
         pytest tests/ -m "not slow and not llm" -v --cov=src --cov-report=term-missing --durations=20
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: web-ui
