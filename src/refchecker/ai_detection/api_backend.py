@@ -1,4 +1,4 @@
-"""External-API detection backend (Pangram / GPTZero).
+"""External-API detection backend (Pangram / GPTZero / AssetFeed).
 
 Opt-in only: it sends the (possibly unpublished) manuscript body to a third
 party, so it requires BOTH an API key AND an explicit consent flag.  Adapters
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 _PANGRAM_URL = "https://text.api.pangram.com/"
 _GPTZERO_URL = "https://api.gptzero.me/v2/predict/text"
+_ASSETFEED_URL = "https://api.assetfeed.com/api/v1/ai-detector/checks"
 _TIMEOUT = 60
 _MAX_CHARS = 60_000
 # Minimum words for an externally-supplied span to be surfaced. The package's
@@ -77,6 +78,8 @@ class ApiBackend(DetectionBackend):
         try:
             if self.service == "gptzero":
                 score, spans = self._gptzero(requests, body[:_MAX_CHARS])
+            elif self.service == "assetfeed":
+                score, spans = self._assetfeed(requests, body[:_MAX_CHARS])
             else:
                 score, spans = self._pangram(requests, body[:_MAX_CHARS])
         except Exception as exc:  # noqa: BLE001
@@ -97,11 +100,17 @@ class ApiBackend(DetectionBackend):
         band = band_from_probability(score)
         if band_rank(band) < band_rank(BAND_MEDIUM):
             spans = []
+        summary = f"{self.service} score {score:.2f}."
+        if self.service == "assetfeed":
+            summary += (
+                " Overall score covers at most approximately the first 3,000"
+                " words, not necessarily the full manuscript."
+            )
         return AIDetectionResult(
             band=band,
             overall_score=round(float(score), 3),
             confidence="medium",
-            summary=f"{self.service} score {score:.2f}.",
+            summary=summary,
             spans=spans[:8],
             backend_used=self.name,
             model_version=self.model_version,
@@ -167,6 +176,21 @@ class ApiBackend(DetectionBackend):
                         confidence="low",
                     ))
         return score, spans
+
+    def _assetfeed(self, requests, body: str):
+        # English text of 50+ words only; any other status carries no score.
+        resp = requests.post(
+            _ASSETFEED_URL,
+            headers={"Authorization": f"Bearer {self.api_key}",
+                     "User-Agent": "refchecker-ai-detection"},
+            json={"text": body}, timeout=_TIMEOUT,
+        )
+        resp.raise_for_status()
+        data = resp.json().get("data") or {}
+        if data.get("status") != "ok":
+            return None, []
+        # Segment results carry paragraph indexes and scores, not text, so no spans.
+        return _coerce_score(data.get("ai_fraction")), []
 
 
 def _coerce_score(value) -> Optional[float]:

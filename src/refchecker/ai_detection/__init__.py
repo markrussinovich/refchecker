@@ -4,7 +4,7 @@ Three selectable backends:
 
 * ``local``     — desklib DeBERTa, offline, calibrated (default; needs download)
 * ``llm-judge`` — reuses the configured LLM provider (no download, uncalibrated)
-* ``api``       — Pangram / GPTZero (opt-in, needs key + privacy consent)
+* ``api``       — Pangram / GPTZero / AssetFeed (opt-in, needs key + privacy consent)
 
 All detection flows through :func:`run_detection`, which always returns an
 :class:`AIDetectionResult` (never raises) so a detection failure can never

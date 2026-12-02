@@ -159,7 +159,7 @@ def render_banner(version: str, stream=None) -> str:
     lines.append(_section(c, "AI-text detection", "opt-in, advisory — never proof of misconduct"))
     lines.append(_cmd(c, "local", f"{_ok(ai_runtime and transformers, c)} desklib DeBERTa — offline & calibrated (download in Settings)"))
     lines.append(_cmd(c, "llm-judge", "reuse your configured LLM provider (uncalibrated)"))
-    lines.append(_cmd(c, "external", "Pangram / GPTZero — key + explicit consent"))
+    lines.append(_cmd(c, "external", "Pangram / GPTZero / AssetFeed — key + explicit consent"))
     lines.append("")
 
     # ── Output ──

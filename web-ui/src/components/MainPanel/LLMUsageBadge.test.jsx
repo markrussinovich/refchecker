@@ -78,4 +78,27 @@ describe('LLMUsageBadge — R47 live token + $ telemetry', () => {
     expect(container).toBeEmptyDOMElement()
     expect(getLLMUsage).not.toHaveBeenCalled()
   })
+
+  it('does not present unknown credit-based costs as free in totals or breakdowns', async () => {
+    getLLMUsage.mockResolvedValue({
+      data: {
+        ...SNAPSHOT,
+        cost_usd: null,
+        by_flow: {
+          ...SNAPSHOT.by_flow,
+          ai_detection: { input_tokens: 1000, output_tokens: 0, cost_usd: null, calls: 1 },
+        },
+        by_model: {
+          ...SNAPSHOT.by_model,
+          'api:assetfeed': { input_tokens: 1000, output_tokens: 0, cost_usd: null },
+        },
+      },
+    })
+    render(<LLMUsageBadge checkId={CHECK_ID} isComplete />)
+    await screen.findByText('Cost unknown')
+    fireEvent.mouseEnter(screen.getByText('LLM').parentElement)
+    expect(screen.getAllByText('Cost unknown')).toHaveLength(3)
+    expect(screen.queryByText('$0.000')).not.toBeInTheDocument()
+    expect(screen.getByText('AI-generated-text detection')).toBeInTheDocument()
+  })
 })

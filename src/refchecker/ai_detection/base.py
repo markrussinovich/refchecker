@@ -446,9 +446,11 @@ API_PRICE_PER_1K_WORDS = {
 }
 
 
-def estimate_api_cost(service: str, words: int) -> float:
-    """Estimate the USD cost of an external-API detection call."""
-    rate = API_PRICE_PER_1K_WORDS.get((service or "").lower(), 0.0)
+def estimate_api_cost(service: str, words: int) -> Optional[float]:
+    """Estimate USD cost, or None when no public USD rate is available."""
+    rate = API_PRICE_PER_1K_WORDS.get((service or "").lower())
+    if rate is None:
+        return None
     return round((max(0, words) / 1000.0) * rate, 6)
 
 

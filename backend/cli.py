@@ -300,7 +300,7 @@ def build_check_parser(subparsers=None):
     parser.add_argument("--ai-detection-consent", action="store_true",
                         help="Explicit consent to run AI-text detection (REQUIRED with --ai-detection)")
     parser.add_argument("--ai-detection-service", default="pangram",
-                        help="External AI-detection service for --ai-detection api (default: pangram)")
+                        help="External AI-detection service for --ai-detection api: pangram, gptzero or assetfeed (default: pangram)")
     parser.add_argument("--ai-detection-key", default=None,
                         help="API key for the external AI-detection service")
     parser.add_argument("--detectors", default=None, metavar="key1,key2",
@@ -700,6 +700,8 @@ def _print_human_report(output):
         score = ai.get("score")
         print(f"AI-text detection (advisory): band={band} score={score} "
               f"backend={ai.get('backend')}")
+        if ai.get("summary"):
+            print(f"  {ai['summary']}")
         # Multi-detector compare (R61): show each detector's OWN verdict — no
         # synthetic ensemble; an uninstalled detector shows no score.
         multi = ai.get("multi")

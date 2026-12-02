@@ -183,7 +183,10 @@ basis for an accusation.
 Engines: a **local calibrated model** (`desklib/ai-text-detector`, DeBERTa-v3,
 MIT — runs offline after a one-time runtime + model download), an **LLM judge**
 (reuses your configured provider; hard-capped at "medium"), or an **external API**
-(Pangram / GPTZero — key + explicit consent, your text is sent to a third party).
+(Pangram / GPTZero / AssetFeed — key + explicit consent, your text is sent to a third party).
+
+AssetFeed scores English text, with its overall score covering at most approximately
+the first 3,000 words. Its credit-based USD cost is shown as unknown in usage totals.
 
 ```bash
 # Local heuristic backend (still requires explicit consent)

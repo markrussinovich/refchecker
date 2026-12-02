@@ -609,7 +609,7 @@ export default function SettingsPanel({ theme, onThemeChange }) {
     const rs = aiDetection.runtimeStatus
     const backend = aiDetection.backend
     const fmtMB = (b) => (b ? `${(b / (1024 * 1024)).toFixed(0)} MB` : '')
-    const aiKeyName = aiDetection.service // 'pangram' | 'gptzero'
+    const aiKeyName = aiDetection.service // 'pangram' | 'gptzero' | 'assetfeed'
     const accent = 'var(--color-accent, #3b82f6)'
     return (
       <div className="space-y-4">
@@ -990,7 +990,15 @@ export default function SettingsPanel({ theme, onThemeChange }) {
               >
                 <option value="pangram">Pangram</option>
                 <option value="gptzero">GPTZero</option>
+                <option value="assetfeed">AssetFeed</option>
               </select>
+              {aiDetection.service === 'assetfeed' && (
+                <p className="mt-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  English text only. The overall score covers at most approximately the first 3,000 words,
+                  not necessarily the full manuscript. Checks use credits; USD cost depends on your plan
+                  and is shown as unknown in the usage meter.
+                </p>
+              )}
             </div>
             <div>
               <div className="font-medium mb-1" style={{ color: 'var(--color-text-primary)' }}>API key</div>
@@ -1123,6 +1131,7 @@ export default function SettingsPanel({ theme, onThemeChange }) {
               ['distil-labs/distil-ai-slop-detector', 'https://github.com/distil-labs/distil-ai-slop-detector'],
               ['Pangram', 'https://www.pangram.com'],
               ['GPTZero', 'https://gptzero.me'],
+              ['AssetFeed', 'https://assetfeed.com/ai-content-detector'],
             ].map(([label, url]) => (
               <button
                 key={url}
