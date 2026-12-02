@@ -300,7 +300,7 @@ def build_check_parser(subparsers=None):
     parser.add_argument("--ai-detection-consent", action="store_true",
                         help="Explicit consent to run AI-text detection (REQUIRED with --ai-detection)")
     parser.add_argument("--ai-detection-service", default="pangram",
-                        help="External AI-detection service for --ai-detection api (default: pangram)")
+                        help="External AI-detection service for --ai-detection api: pangram, gptzero or assetfeed (default: pangram)")
     parser.add_argument("--ai-detection-key", default=None,
                         help="API key for the external AI-detection service")
     parser.add_argument("--detectors", default=None, metavar="key1,key2",

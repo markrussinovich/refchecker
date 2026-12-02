@@ -197,6 +197,37 @@ def test_api_backend_requires_consent():
     assert r.abstain_reason == "consent_required"
 
 
+def test_assetfeed_adapter_reads_ai_fraction(monkeypatch):
+    import types
+    from refchecker.ai_detection import api_backend
+    calls = {}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        calls.update(url=url, headers=headers, json=json)
+        body = {"data": {"status": "ok", "ai_fraction": 0.91, "windows": []}}
+        return types.SimpleNamespace(raise_for_status=lambda: None, json=lambda: body)
+
+    import requests
+    monkeypatch.setattr(requests, "post", fake_post)
+    r = run_detection(LONG_PROSE, backend="api", service="assetfeed",
+                      api_key="k", consent=True)
+    assert calls["url"] == api_backend._ASSETFEED_URL
+    assert calls["headers"]["Authorization"] == "Bearer k"
+    assert r.overall_score == 0.91
+    assert r.model_version == "api:assetfeed"
+
+
+def test_assetfeed_unscored_status_is_inconclusive(monkeypatch):
+    import types
+    import requests
+    body = {"data": {"status": "too_short"}}
+    monkeypatch.setattr(requests, "post", lambda *a, **k: types.SimpleNamespace(
+        raise_for_status=lambda: None, json=lambda: body))
+    r = run_detection(LONG_PROSE, backend="api", service="assetfeed",
+                      api_key="k", consent=True)
+    assert r.abstain_reason == "insufficient_signal"
+
+
 def test_unknown_backend_is_graceful():
     r = run_detection(LONG_PROSE, backend="does-not-exist")
     assert r.band == base.BAND_UNAVAILABLE

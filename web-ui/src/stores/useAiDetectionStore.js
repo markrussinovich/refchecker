@@ -20,7 +20,7 @@ const STORAGE_KEY = 'refchecker.aiDetection.v1'
 const DEFAULTS = {
   enabled: false,
   backend: 'local',     // 'local' | 'llm-judge' | 'api'
-  service: 'pangram',   // for backend === 'api': 'pangram' | 'gptzero'
+  service: 'pangram',   // for backend === 'api': 'pangram' | 'gptzero' | 'assetfeed'
   consent: false,       // explicit consent required for the API backend
   // When AI detection is enabled, run it alongside reference checking ('both')
   // or on its own, skipping reference verification ('ai_only'). With AI
