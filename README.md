@@ -609,7 +609,7 @@ The detection engines build on these open-source projects and services:
 - [`harshaneel/humanize`](https://github.com/harshaneel/humanize) — the `ai-check` forensic rubric (MIT) adapted for the LLM-judge prompt
 - [`distil-labs/distil-ai-slop-detector`](https://github.com/distil-labs/distil-ai-slop-detector) — the "small quantized classifier in-app" concept (Apache-2.0)
 - Zero-shot research: [Binoculars](https://github.com/ahans30/Binoculars) and [Fast-DetectGPT](https://github.com/baoguangsheng/fast-detect-gpt)
-- API services: [Pangram](https://www.pangram.com) [GPTZero](https://gptzero.me) and [AssetFeed](https://assetfeed.com/ai-content-detector) (English text, 50+ words)
+- API services: [Pangram](https://www.pangram.com), [GPTZero](https://gptzero.me) and [AssetFeed](https://assetfeed.com/ai-content-detector) (English text, 50+ words)
 
 On the reliability of detectors for academic/non-native-English text, see Liang et al., [arXiv:2304.02819](https://arxiv.org/abs/2304.02819).
 
