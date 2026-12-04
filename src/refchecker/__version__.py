@@ -1,3 +1,3 @@
 """Version information for RefChecker."""
 
-__version__ = "3.1.17"
+__version__ = "3.1.18"
