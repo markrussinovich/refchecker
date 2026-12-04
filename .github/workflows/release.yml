@@ -44,102 +44,34 @@ jobs:
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
     
-    - name: Sync version with git tags
-      run: |
-        # Get the latest git tag (globally, not just reachable from HEAD)
-        latest_tag=$(git tag --sort=-v:refname | head -1)
-        latest_tag=${latest_tag:-v1.2.47}
-        latest_version=${latest_tag#v}
-        
-        # Read current version from __version__.py
-        current_version=$(python -c "import sys; sys.path.insert(0, 'src'); from refchecker.__version__ import __version__; print(__version__)")
-        
-        # If git tag version is newer than __version__.py, update __version__.py
-        if [ "$latest_version" != "$current_version" ]; then
-          echo "Syncing __version__.py ($current_version) with git tag ($latest_version)"
-          sed -i "s/__version__ = \".*\"/__version__ = \"$latest_version\"/" src/refchecker/__version__.py
-          
-          # Commit the sync if needed
-          if git diff --quiet src/refchecker/__version__.py; then
-            echo "No version sync needed"
-          else
-            git add src/refchecker/__version__.py
-            git commit -m "Sync version with git tag v$latest_version"
-            git push
-          fi
-        else
-          echo "Version already in sync: $current_version"
-        fi
-    
-    - name: Increment version
-      id: increment_version
-      run: |
-        # Get the latest git tag (globally, not just reachable from HEAD)
-        latest_tag=$(git tag --sort=-v:refname | head -1)
-        latest_tag=${latest_tag:-v1.2.47}
-        echo "Latest git tag: $latest_tag"
-        
-        # Extract version number from tag (remove 'v' prefix if present)
-        latest_version=${latest_tag#v}
-        echo "Latest version from git: $latest_version"
-        
-        # Read current version from __version__.py
-        current_version=$(python -c "import sys; sys.path.insert(0, 'src'); from refchecker.__version__ import __version__; print(__version__)")
-        echo "Current version in __version__.py: $current_version"
-        
-        # Use the higher version as the base
-        if [ "$latest_version" != "$current_version" ]; then
-          echo "Version mismatch detected. Using git tag version as base."
-          base_version=$latest_version
-        else
-          base_version=$current_version
-        fi
-        
-        # Parse version parts (assuming semantic versioning: major.minor.patch)
-        IFS='.' read -r major minor patch <<< "$base_version"
-        
-        # Increment patch version
-        new_patch=$((patch + 1))
-        new_version="${major}.${minor}.${new_patch}"
-        
-        echo "New version: $new_version"
-        
-        # Update __version__.py
-        sed -i "s/__version__ = \".*\"/__version__ = \"$new_version\"/" src/refchecker/__version__.py
-        
-        # Set output for later steps
-        echo "new_version=$new_version" >> $GITHUB_OUTPUT
-        echo "current_version=$base_version" >> $GITHUB_OUTPUT
-    
     - name: Commit version bump
       id: commit_version
       run: |
-        # Another push (a contributor's, or a concurrent run of this workflow)
-        # can land between our checkout and our push, which rejects the bump
-        # and skips the build/publish/release steps below. Rebase onto
-        # whatever arrived and try again, recomputing the version each time so
-        # we never reuse a number a concurrent bump already took.
-        new_version="${{ steps.increment_version.outputs.new_version }}"
-
+        # Queued runs can start from stale event SHAs. Refresh and recompute
+        # inside the retry loop so every version write uses the same guard.
         for attempt in 1 2 3 4 5; do
+          git fetch origin "$GITHUB_REF_NAME" --tags
+          git switch --detach "origin/$GITHUB_REF_NAME"
+
+          current_version=$(python -c "import runpy; print(runpy.run_path('src/refchecker/__version__.py')['__version__'])")
+          latest_tag=$(git tag --list 'v[0-9]*' --sort=-v:refname | sed -n '1p')
+          latest_version=${latest_tag#v}
+          base_version=$(printf '%s\n' "${latest_version:-$current_version}" "$current_version" | sort -V | tail -1)
+          IFS='.' read -r major minor patch <<< "$base_version"
+          new_version="${major}.${minor}.$((patch + 1))"
+          sed -i "s/__version__ = \".*\"/__version__ = \"$new_version\"/" src/refchecker/__version__.py
+
           git add src/refchecker/__version__.py
           git diff --cached --quiet || git commit -m "Bump version to $new_version"
 
-          if git push; then
-            echo "new_version=$new_version" >> $GITHUB_OUTPUT
+          if git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"; then
+            echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
+            echo "current_version=$base_version" >> "$GITHUB_OUTPUT"
             echo "Pushed version $new_version on attempt $attempt"
             exit 0
           fi
 
           echo "Push rejected; syncing with origin and retrying (attempt $attempt)"
-          git reset --hard HEAD~1
-          git fetch origin "$GITHUB_REF_NAME"
-          git reset --hard "origin/$GITHUB_REF_NAME"
-
-          base_version=$(python -c "import sys; sys.path.insert(0, 'src'); from refchecker.__version__ import __version__; print(__version__)")
-          IFS='.' read -r major minor patch <<< "$base_version"
-          new_version="${major}.${minor}.$((patch + 1))"
-          sed -i "s/__version__ = \".*\"/__version__ = \"$new_version\"/" src/refchecker/__version__.py
         done
 
         echo "::error::Could not push the version bump after 5 attempts"
@@ -163,10 +95,10 @@ jobs:
           --title "Release v${{ steps.commit_version.outputs.new_version }}" \
           --notes "Automated release v${{ steps.commit_version.outputs.new_version }}
         
-        Previous version: v${{ steps.increment_version.outputs.current_version }}
+        Previous version: v${{ steps.commit_version.outputs.current_version }}
         
         Changes:
-        - Auto-incremented version from ${{ steps.increment_version.outputs.current_version }} to ${{ steps.commit_version.outputs.new_version }}"
+        - Auto-incremented version from ${{ steps.commit_version.outputs.current_version }} to ${{ steps.commit_version.outputs.new_version }}"
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
