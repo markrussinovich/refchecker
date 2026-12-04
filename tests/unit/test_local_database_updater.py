@@ -5,8 +5,11 @@ import json
 import logging
 import sqlite3
 import tarfile
+from contextlib import closing
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from refchecker.checkers.local_semantic_scholar import (
     FULL_SNAPSHOT_MIN_ROWS,
@@ -70,6 +73,122 @@ def test_build_dblp_database_from_xml_gz(tmp_path):
         assert json.loads(row['authors']) == ['Ashish Vaswani', 'Noam Shazeer']
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize('failure', ['connect', 'http', 'stream'])
+def test_dblp_refresh_falls_back_without_reusing_another_hosts_validators(
+    tmp_path, monkeypatch, failure,
+):
+    db_path = tmp_path / 'dblp.db'
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)')
+        conn.executemany('INSERT INTO metadata VALUES (?, ?)', [
+            ('etag', '"old-etag"'),
+            ('last_modified', 'Wed, 02 Dec 2026 00:00:00 GMT'),
+        ])
+        conn.commit()
+
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status_code = 200
+    response.headers = {'etag': '"new-etag"'}
+    response.iter_content.return_value = [gzip.compress(
+        b'<dblp><article key="test/new"><title>New paper</title>'
+        b'<year>2026</year></article></dblp>'
+    )]
+    failed_response = MagicMock()
+    failed_response.__enter__.return_value = failed_response
+    failed_response.status_code = 503 if failure == 'http' else 200
+    if failure == 'http':
+        failed_response.raise_for_status.side_effect = requests.HTTPError('503')
+    else:
+        def _broken_stream(**kwargs):
+            yield b'partial archive'
+            raise requests.ConnectionError('connection dropped')
+
+        failed_response.iter_content.side_effect = _broken_stream
+
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.get.side_effect = [
+        requests.ConnectTimeout('connect timed out') if failure == 'connect'
+        else failed_response,
+        response,
+    ]
+    monkeypatch.setattr(updater.requests, 'Session', lambda: session)
+    monkeypatch.setattr(updater.time, 'sleep', lambda seconds: None)
+
+    outcome = updater.update_dblp_database(str(db_path))
+
+    assert outcome.updated is True
+    calls = session.get.call_args_list
+    assert [call.args[0] for call in calls] == [
+        updater.DBLP_DUMP_URL, 'https://dblp.org/xml/dblp.xml.gz',
+    ]
+    assert calls[0].kwargs['headers']['If-None-Match'] == '"old-etag"'
+    assert calls[1].kwargs['headers'] == {}
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert conn.execute('SELECT title FROM papers').fetchall() == [('New paper',)]
+        metadata = dict(conn.execute('SELECT key, value FROM metadata'))
+    assert metadata['dump_url'] == 'https://dblp.org/xml/dblp.xml.gz'
+    assert metadata['etag'] == '"new-etag"'
+    response.__exit__.assert_called_once()
+    session.__exit__.assert_called_once()
+
+
+def test_dblp_refresh_accepts_not_modified_only_with_matching_host_metadata(
+    tmp_path, monkeypatch,
+):
+    db_path = tmp_path / 'dblp.db'
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)')
+        conn.executemany('INSERT INTO metadata VALUES (?, ?)', [
+            ('etag', '"fallback-etag"'),
+            ('dump_url', 'https://dblp.org/xml/dblp.xml.gz'),
+        ])
+        conn.commit()
+    before = db_path.read_bytes()
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.status_code = 304
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.get.side_effect = [requests.ConnectTimeout('timed out'), response]
+    monkeypatch.setattr(updater.requests, 'Session', lambda: session)
+    monkeypatch.setattr(updater.time, 'sleep', lambda seconds: None)
+
+    outcome = updater.update_dblp_database(str(db_path))
+
+    assert outcome.skipped is True
+    assert db_path.read_bytes() == before
+    assert session.get.call_args_list[0].kwargs['headers'] == {}
+    assert session.get.call_args_list[1].kwargs['headers'] == {
+        'If-None-Match': '"fallback-etag"',
+    }
+
+
+def test_dblp_refresh_retries_both_hosts_and_preserves_existing_database(
+    tmp_path, monkeypatch,
+):
+    db_path = tmp_path / 'dblp.db'
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute('CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT)')
+    before = db_path.read_bytes()
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.get.side_effect = requests.ConnectTimeout('timed out')
+    monkeypatch.setattr(updater.requests, 'Session', lambda: session)
+    monkeypatch.setattr(updater.time, 'sleep', lambda seconds: None)
+
+    with pytest.raises(requests.ConnectTimeout):
+        updater.update_dblp_database(str(db_path))
+
+    assert [call.args[0] for call in session.get.call_args_list] == [
+        updater.DBLP_DUMP_URL, 'https://dblp.org/xml/dblp.xml.gz',
+    ] * 2
+    assert db_path.read_bytes() == before
+    assert not list(tmp_path.glob('tmp*'))
+    session.__exit__.assert_called_once()
 
 
 def test_build_openalex_database_from_snapshot_files(tmp_path):
@@ -1173,6 +1292,111 @@ def test_unreadable_incremental_file_aborts_instead_of_logging_every_line(tmp_pa
         assert len(per_line) <= MAX_MALFORMED_LINE_LOGS
     finally:
         module_logger.removeHandler(collector)
+        downloader.close()
+
+
+@pytest.mark.parametrize('already_ingested', [False, True])
+@pytest.mark.parametrize('entrypoint', ['core', 'cli'])
+def test_retained_archives_do_not_block_incremental_refresh(
+    tmp_path, monkeypatch, already_ingested, entrypoint,
+):
+    downloader = _incremental_downloader(
+        tmp_path, _gzipped_jsonl([{'paperId': 'new', 'title': 'New paper'}]), monkeypatch,
+    )
+    monkeypatch.setattr(downloader, 'close', lambda: None)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        archive = tmp_path / 'retained.gz'
+        archive.write_bytes(_gzipped_jsonl([{'paperId': 'retained', 'title': 'Old paper'}]))
+        if already_ingested:
+            downloader.conn.execute("INSERT INTO papers (paperId) VALUES ('retained')")
+            downloader.conn.commit()
+        monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-12-01')
+        monkeypatch.setattr(downloader, 'check_incremental_updates', lambda release: [{
+            'to_release': '2026-12-01',
+            'update_files': ['https://example/update.gz'],
+            'delete_files': [],
+        }])
+        full_download = MagicMock(side_effect=AssertionError('must use available diffs'))
+        monkeypatch.setattr(downloader, 'download_dataset_files', full_download)
+
+        if entrypoint == 'core':
+            assert downloader.refresh_database() is True
+        else:
+            monkeypatch.setattr(updater, 'SemanticScholarDownloader', lambda **kwargs: downloader)
+            assert updater.main(['--database', 's2', '--db-path', downloader.db_path]) == 0
+
+        with closing(sqlite3.connect(downloader.db_path)) as conn:
+            assert conn.execute(
+                "SELECT value FROM metadata WHERE key = 'last_release_id'"
+            ).fetchone()[0] == '2026-12-01'
+            assert conn.execute(
+                "SELECT title FROM papers WHERE paperId = 'new'"
+            ).fetchone()[0] == 'New paper'
+        assert archive.exists()
+        full_download.assert_not_called()
+    finally:
+        SemanticScholarDownloader.close(downloader)
+
+
+def test_failed_incremental_refresh_does_not_escalate_or_claim_success(tmp_path, monkeypatch):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    monkeypatch.setattr(downloader, 'close', lambda: None)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-12-01')
+        monkeypatch.setattr(downloader, 'check_incremental_updates', lambda release: [{
+            'to_release': '2026-12-01',
+            'update_files': ['https://example/bad.gz'],
+            'delete_files': [],
+        }])
+        monkeypatch.setattr(
+            downloader, '_process_incremental_file',
+            MagicMock(side_effect=RuntimeError('unreadable diff')),
+        )
+        full_download = MagicMock(return_value=True)
+        monkeypatch.setattr(downloader, 'download_dataset_files', full_download)
+        monkeypatch.setattr(updater, 'SemanticScholarDownloader', lambda **kwargs: downloader)
+
+        assert updater.main(['--database', 's2', '--db-path', downloader.db_path]) == 1
+        full_download.assert_not_called()
+        with closing(sqlite3.connect(downloader.db_path)) as conn:
+            assert conn.execute(
+                "SELECT value FROM metadata WHERE key = 'last_release_id'"
+            ).fetchone()[0] == '2026-03-10'
+    finally:
+        SemanticScholarDownloader.close(downloader)
+
+
+def test_refresh_fails_if_processing_finishes_but_snapshot_remains_behind(tmp_path, monkeypatch):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-12-01')
+        monkeypatch.setattr(downloader, 'process_local_files', lambda **kwargs: True)
+        monkeypatch.setattr(downloader, '_find_local_dataset_files', lambda: ['retained.gz'])
+
+        assert downloader.refresh_database() is False
+        assert downloader.get_last_release_id() == '2026-03-10'
+    finally:
+        downloader.close()
+
+
+def test_empty_incremental_diff_can_advance_the_snapshot(tmp_path, monkeypatch):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-12-01')
+        monkeypatch.setattr(downloader, 'check_incremental_updates', lambda release: [{
+            'to_release': '2026-12-01', 'update_files': [], 'delete_files': [],
+        }])
+        full_download = MagicMock(side_effect=AssertionError('empty diff needs no download'))
+        monkeypatch.setattr(downloader, 'download_dataset_files', full_download)
+
+        assert downloader.refresh_database() is True
+        assert downloader.get_last_release_id() == '2026-12-01'
+        full_download.assert_not_called()
+    finally:
         downloader.close()
 
 
