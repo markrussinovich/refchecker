@@ -22,6 +22,8 @@ pymupdf>=1.27.2.3  # For PDF thumbnail generation
 
 # Web UI backend dependencies
 fastapi>=0.136.1
+# FastAPI uses get_logger positional arguments removed in OpenTelemetry 1.46.
+opentelemetry-api<1.46
 uvicorn[standard]>=0.46.0  # Includes websockets and other production dependencies
 pydantic>=2.13.3
 aiosqlite>=0.22.1

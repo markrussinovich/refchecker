@@ -19,6 +19,8 @@ pdfplumber>=0.11.9
 python-jose[cryptography]>=3.5.0
 httpx>=0.28.1
 fastapi>=0.136.1
+# FastAPI uses get_logger positional arguments removed in OpenTelemetry 1.46.
+opentelemetry-api<1.46
 pydantic>=2.13.3
 anthropic>=0.97.0
 
