@@ -838,7 +838,7 @@ class SemanticScholarDownloader:
                 except Exception as e:
                     logger.warning(f"Could not update release ID: {e}")
             
-            return total_updated > 0 or total_deleted > 0
+            return bool(checkpointed_release) or total_updated > 0 or total_deleted > 0
 
         except SemanticScholarDiskSpaceError as e:
             # Report what did land, then re-raise: the caller must not treat
@@ -1310,7 +1310,7 @@ class SemanticScholarDownloader:
             logger.warning(f"Error checking if {os.path.basename(file_path)} is processed: {e}")
             return False  # If we can't check, assume not processed
 
-    def process_local_files(self, force_reprocess=False, incremental=False):
+    def process_local_files(self, force_reprocess=False, incremental=False) -> bool:
         """
         Process existing .gz files in the output directory into the database
         
@@ -1321,48 +1321,27 @@ class SemanticScholarDownloader:
         if incremental and not force_reprocess:
             logger.info("Running in incremental mode - checking for updates...")
             update_info = self.check_for_updates()
+
+            if update_info.get('error'):
+                logger.error(update_info['message'])
+                return False
             
             if not update_info['has_updates']:
                 logger.info(update_info['message'])
-                return
+                return True
             
             logger.info(update_info['message'])
             
-            # Handle incremental updates if available, but only if there are no new local files
+            # Retained archives must not divert a complete snapshot away from
+            # its release-ordered diffs or replay old rows over newer updates.
             if update_info.get('incremental_updates'):
-                # Check if we have any unprocessed .gz files first
-                gz_files = []
-                for root, dirs, files in os.walk(self.output_dir):
-                    for file in files:
-                        if file.endswith('.gz'):
-                            gz_files.append(os.path.join(root, file))
-                
-                unprocessed_files = []
-                for gz_file in gz_files:
-                    if not self._is_file_processed(gz_file) or self._should_process_file(gz_file):
-                        unprocessed_files.append(gz_file)
-                
-                # Check if any incremental updates are actually full dataset updates
-                has_full_dataset_update = any(diff.get("type") == "full_dataset_update" for diff in update_info['incremental_updates'])
-                
-                if unprocessed_files and not has_full_dataset_update:
-                    logger.info(f"Found {len(unprocessed_files)} unprocessed local files, processing those instead of incremental updates")
-                elif has_full_dataset_update:
-                    logger.info("Full dataset update needed - this will download and process the latest dataset")
-                    success = self.download_incremental_updates(update_info['incremental_updates'])
-                    if success:
-                        logger.info("Full dataset update completed successfully")
-                        return
-                    else:
-                        logger.warning("Failed to process full dataset update, falling back to file processing")
+                logger.info("Processing incremental updates...")
+                success = self.download_incremental_updates(update_info['incremental_updates'])
+                if success:
+                    logger.info("Incremental updates processed successfully")
                 else:
-                    logger.info("Processing incremental updates...")
-                    success = self.download_incremental_updates(update_info['incremental_updates'])
-                    if success:
-                        logger.info("Incremental updates processed successfully")
-                        return
-                    else:
-                        logger.warning("Failed to process incremental updates, falling back to file processing")
+                    logger.error("Failed to process updates; keeping the last completed release for retry")
+                return success
         
         # Find all .gz files in the output directory
         gz_files = []
@@ -1373,13 +1352,14 @@ class SemanticScholarDownloader:
         
         if not gz_files:
             logger.warning(f"No .gz files found in {self.output_dir}")
-            return
+            return True
         
         logger.info(f"Found {len(gz_files)} .gz files to process")
         
         # Process files
         total_records = 0
         skipped_files = 0
+        failed_files = 0
         
         for i, gz_file in enumerate(gz_files, 1):
             try:
@@ -1404,7 +1384,11 @@ class SemanticScholarDownloader:
                 
             except Exception as e:
                 logger.error(f"Error processing [{i}/{len(gz_files)}] {gz_file}: {e}")
+                failed_files += 1
                 continue
+
+        if failed_files:
+            return False
         
         # Update metadata after successful processing
         if total_records > 0:
@@ -1423,6 +1407,7 @@ class SemanticScholarDownloader:
         logger.info(f"Total records processed: {total_records:,}")
         if skipped_files > 0:
             logger.info(f"Files skipped (already processed): {skipped_files}")
+        return True
 
     def _find_local_dataset_files(self):
         """Return all local Semantic Scholar dataset archives under the output directory."""
@@ -1450,10 +1435,12 @@ class SemanticScholarDownloader:
 
         logger.info("Database exists - checking for new or updated data (incremental update)")
         try:
-            self.process_local_files(
+            success = self.process_local_files(
                 force_reprocess=force_reprocess,
                 incremental=True,
             )
+            if not success:
+                return False
 
             current_release = self.get_last_release_id()
             latest_release = self.get_latest_release_id()
@@ -1466,6 +1453,13 @@ class SemanticScholarDownloader:
                     if not success:
                         logger.error("Failed to download dataset files")
                         return False
+                current_release = self.get_last_release_id()
+                if current_release != latest_release:
+                    logger.error(
+                        f"Refresh incomplete (current: {current_release}, latest: {latest_release}); "
+                        "the snapshot is still behind"
+                    )
+                    return False
         except SemanticScholarRateLimitError as e:
             # Continuing would re-download the whole dataset, because a throttle
             # is indistinguishable here from "no incremental updates available".
@@ -2167,10 +2161,12 @@ def main():
                 
         elif args.process_local_files:
             logger.info("Processing local files mode")
-            downloader.process_local_files(
+            success = downloader.process_local_files(
                 force_reprocess=args.force_reprocess,
                 incremental=db_exists  # Only incremental if DB exists
             )
+            if not success:
+                return 1
             
         elif args.query or args.start_year or args.end_year or args.field:
             # Legacy API-based search

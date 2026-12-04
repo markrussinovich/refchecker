@@ -719,12 +719,46 @@ def update_acl_database(
     )
 
 
+def _download_dblp_dump(
+    session: requests.Session,
+    destination: str,
+    headers: Dict[str, str],
+    stored_url: str,
+) -> Optional[Dict[str, Optional[str]]]:
+    urls = (DBLP_DUMP_URL, 'https://dblp.org/xml/dblp.xml.gz') * 2
+    for attempt, url in enumerate(urls):
+        try:
+            # Mirrors can have different revisions and validators.
+            with session.get(
+                url, headers=headers if url == stored_url else {},
+                stream=True, timeout=(30, 600),
+            ) as response:
+                if response.status_code == 304:
+                    return None
+                response.raise_for_status()
+                with open(destination, 'wb') as handle:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            handle.write(chunk)
+                return {
+                    'etag': response.headers.get('etag'),
+                    'last_modified': response.headers.get('last-modified'),
+                    'dump_url': url,
+                }
+        except requests.RequestException as exc:
+            logger.warning('DBLP download attempt %s/%s failed for %s: %s', attempt + 1, len(urls), url, exc)
+            if attempt == len(urls) - 1:
+                raise
+            time.sleep(2 ** attempt)
+
+
 def update_dblp_database(db_path: str, source_file: Optional[str] = None) -> DatabaseUpdateOutcome:
     db_parent = os.path.dirname(os.path.abspath(db_path)) or '.'
     os.makedirs(db_parent, exist_ok=True)
 
     stored_etag = _read_metadata_value(db_path, 'etag')
     stored_last_modified = _read_metadata_value(db_path, 'last_modified')
+    stored_url = _read_metadata_value(db_path, 'dump_url') or DBLP_DUMP_URL
 
     if source_file:
         inserted = build_dblp_database_from_xml_gz(db_path, source_file)
@@ -734,50 +768,32 @@ def update_dblp_database(db_path: str, source_file: Optional[str] = None) -> Dat
             message=f'Built DBLP database from {source_file}',
         )
 
-    session = requests.Session()
-    session.headers.update({
-        'User-Agent': 'RefChecker/1.0.0 (https://github.com/markrussinovich/refchecker)',
-    })
-
     headers = {}
     if stored_etag:
         headers['If-None-Match'] = stored_etag
     if stored_last_modified:
         headers['If-Modified-Since'] = stored_last_modified
 
-    response = session.get(DBLP_DUMP_URL, headers=headers, stream=True, timeout=(30, 600))
-    if response.status_code == 304:
-        response.close()
-        return DatabaseUpdateOutcome(
-            updated=False,
-            skipped=True,
-            message='DBLP database already up to date',
-        )
-    response.raise_for_status()
-
-    new_etag = response.headers.get('etag')
-    new_last_modified = response.headers.get('last-modified')
-
     with tempfile.TemporaryDirectory(dir=db_parent) as tmp_dir:
         xml_gz_path = os.path.join(tmp_dir, 'dblp.xml.gz')
-        with open(xml_gz_path, 'wb') as handle:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    handle.write(chunk)
-        response.close()
+        with requests.Session() as session:
+            session.headers.update({
+                'User-Agent': 'RefChecker/1.0.0 (https://github.com/markrussinovich/refchecker)',
+            })
+            metadata = _download_dblp_dump(session, xml_gz_path, headers, stored_url)
+        if metadata is None:
+            return DatabaseUpdateOutcome(
+                updated=False,
+                skipped=True,
+                message='DBLP database already up to date',
+            )
 
         temp_db_path = os.path.join(tmp_dir, 'dblp.db')
         inserted = build_dblp_database_from_xml_gz(temp_db_path, xml_gz_path)
 
         conn = _connect_sqlite(temp_db_path)
         try:
-            _write_metadata(
-                conn,
-                {
-                    'etag': new_etag,
-                    'last_modified': new_last_modified,
-                },
-            )
+            _write_metadata(conn, metadata)
         finally:
             conn.close()
 
