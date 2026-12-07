@@ -694,6 +694,63 @@ class SemanticScholarDownloader:
             logger.debug(f"Error in alternative incremental check: {e}")
             return None
     
+    def _process_incremental_diff_file(self, diff, file_url, operation_type):
+        safe_url = _redact_signed_url(file_url)
+        checkpoint = None
+        if diff.get("to_release"):
+            identity = json.dumps([
+                diff.get("from_release"), diff["to_release"], operation_type, safe_url,
+            ])
+            checkpoint = "incremental_file_" + hashlib.sha256(identity.encode()).hexdigest()
+            if self.get_metadata(checkpoint):
+                logger.info(f"Skipping completed {operation_type} file: {safe_url}")
+                return 0
+
+        file_key = f"{operation_type}_files"
+        file_url = next(
+            url for url in diff[file_key] if _redact_signed_url(url) == safe_url
+        )
+        for attempt in range(2):
+            try:
+                processed = self._process_incremental_file(file_url, operation_type)
+                if checkpoint:
+                    self.set_metadata(checkpoint, "complete")
+                return processed
+            except requests.HTTPError as exc:
+                if (
+                    attempt or getattr(exc.response, "status_code", None) not in (400, 403)
+                    or not diff.get("from_release") or not diff.get("to_release")
+                ):
+                    raise
+
+                # S3's temporary credentials can expire hours before the URL's
+                # advertised expiry, while a large shard is being ingested.
+                logger.warning(f"Renewing rejected download link for {safe_url}")
+                endpoint = (
+                    "https://api.semanticscholar.org/datasets/v1/diffs/"
+                    f"{diff['from_release']}/to/{diff['to_release']}/papers"
+                )
+                headers = {"x-api-key": self.api_key} if self.api_key else {}
+                response = self._get_with_rate_limit_retry(endpoint, headers=headers)
+                try:
+                    response.raise_for_status()
+                    fresh = next(
+                        item for item in response.json().get("diffs", [])
+                        if item.get("from_release") == diff["from_release"]
+                        and item.get("to_release") == diff["to_release"]
+                    )
+                    for key in ("update_files", "delete_files"):
+                        if sorted(map(_redact_signed_url, fresh.get(key, []))) != sorted(
+                            map(_redact_signed_url, diff.get(key, []))
+                        ):
+                            raise ValueError("Renewed diff has a different file manifest")
+                    diff.update(fresh)
+                    file_url = next(
+                        url for url in diff[file_key] if _redact_signed_url(url) == safe_url
+                    )
+                finally:
+                    response.close()
+
     def download_incremental_updates(self, diffs):
         """
         Download and process incremental diffs according to the Semantic Scholar API format
@@ -709,16 +766,13 @@ class SemanticScholarDownloader:
             
             total_updated = 0
             total_deleted = 0
-            failed_files = 0
             # Diffs arrive oldest-first, so each one that lands completely can be
             # recorded straight away. Without that, an interruption part-way
             # through a long catch-up throws away every diff already applied and
             # the next run starts over from the beginning.
             checkpointed_release = None
-            checkpoints_blocked = False
 
             for diff in diffs:
-                diff_failed_files = failed_files
                 if diff.get("type") == "full_dataset_update":
                     # Handle full dataset update recommendation by downloading the full dataset
                     logger.info(f"Full dataset update recommended: {diff.get('message')}")
@@ -743,7 +797,7 @@ class SemanticScholarDownloader:
                                 filtered_updates = [u for u in additional_updates if u.get("type") != "full_dataset_update"]
                                 if filtered_updates:
                                     logger.info(f"Processing {len(filtered_updates)} additional incremental updates")
-                                    self.download_incremental_updates(filtered_updates)
+                                    return self.download_incremental_updates(filtered_updates)
                         
                         return True
                     else:
@@ -760,83 +814,36 @@ class SemanticScholarDownloader:
                             total_updated += len(paper_ids)
                 else:
                     # Handle proper incremental diff format
-                    update_files = diff.get("update_files", [])
-                    delete_files = diff.get("delete_files", [])
-                    
-                    # Process update files
-                    for update_url in update_files:
-                        try:
-                            logger.info(f"Processing update file: {_redact_signed_url(update_url)}")
-                            records_updated = self._process_incremental_file(update_url, "update")
-                            total_updated += records_updated
-                        except SemanticScholarDiskSpaceError:
-                            raise
-                        except Exception as e:
-                            logger.error(f"Error processing update file {_redact_signed_url(update_url)}: {e}")
-                            failed_files += 1
-                            continue
-                    
-                    # Process delete files
-                    for delete_url in delete_files:
-                        try:
-                            logger.info(f"Processing delete file: {_redact_signed_url(delete_url)}")
-                            records_deleted = self._process_incremental_file(delete_url, "delete")
-                            total_deleted += records_deleted
-                        except SemanticScholarDiskSpaceError:
-                            raise
-                        except Exception as e:
-                            logger.error(f"Error processing delete file {_redact_signed_url(delete_url)}: {e}")
-                            failed_files += 1
-                            continue
+                    for operation_type in ("update", "delete"):
+                        for file_url in diff.get(f"{operation_type}_files", []):
+                            logger.info(
+                                f"Processing {operation_type} file: {_redact_signed_url(file_url)}"
+                            )
+                            processed = self._process_incremental_diff_file(
+                                diff, file_url, operation_type,
+                            )
+                            if operation_type == "update":
+                                total_updated += processed
+                            else:
+                                total_deleted += processed
 
-                # Only record a diff once every one of its files landed, and only
-                # while no earlier diff has failed: the release marker is a
-                # watermark, so moving it past a gap would skip those records
-                # permanently.
+                # Stop on any failure before applying a later release. Otherwise
+                # retrying the gap can overwrite newer rows or resurrect deletes.
                 to_release = diff.get("to_release")
-                if failed_files > diff_failed_files:
-                    checkpoints_blocked = True
-                elif to_release and not checkpoints_blocked:
-                    try:
-                        self.set_last_release_id(to_release)
-                        self.set_last_update_time(datetime.now(timezone.utc).isoformat())
-                        checkpointed_release = to_release
-                        logger.info(f"Applied diff through release {to_release}")
-                    except Exception as e:
-                        logger.warning(f"Could not record progress at release {to_release}: {e}")
+                if to_release:
+                    self.set_last_release_id(to_release)
+                    self.set_last_update_time(datetime.now(timezone.utc).isoformat())
+                    checkpointed_release = to_release
+                    logger.info(f"Applied diff through release {to_release}")
             
             logger.info(
                 f"Incremental update complete - Updated: {total_updated}, "
-                f"Deleted: {total_deleted}, Failed files: {failed_files}"
+                f"Deleted: {total_deleted}"
             )
 
-            if failed_files:
-                # The marker still sits at the last diff that applied in full, so
-                # the retry resumes there rather than redoing the whole catch-up.
-                resume_note = (
-                    f"progress is recorded through release {checkpointed_release}"
-                    if checkpointed_release
-                    else "the recorded release is unchanged"
-                )
-                logger.error(
-                    f"{failed_files} incremental file(s) failed; {resume_note} "
-                    "so the next run retries from there"
-                )
-                return False
-
-            # Land on the newest release the API reported, which also covers diff
-            # shapes that carry no to_release to checkpoint on.
             if total_updated > 0 or total_deleted > 0:
                 current_time = datetime.now(timezone.utc).isoformat()
                 self.set_last_update_time(current_time)
-                
-                # Update the last release ID to the latest
-                try:
-                    latest_release = self.get_latest_release_id()
-                    self.set_last_release_id(latest_release)
-                    logger.info(f"Updated metadata - last update: {current_time}, release: {latest_release}")
-                except Exception as e:
-                    logger.warning(f"Could not update release ID: {e}")
             
             return bool(checkpointed_release) or total_updated > 0 or total_deleted > 0
 
@@ -857,7 +864,7 @@ class SemanticScholarDownloader:
             )
             raise
         except Exception as e:
-            logger.error(f"Error processing incremental diffs: {e}")
+            logger.error(f"Error processing incremental diffs: {_redact_signed_url(e)}")
             return False
     
     def get_latest_release_id(self):
@@ -2018,6 +2025,7 @@ class SemanticScholarDownloader:
             int: Number of records processed
         """
         safe_url = _redact_signed_url(file_url)
+        response = None
         try:
             logger.debug(f"Processing {operation_type} file: {safe_url}")
             self._require_free_disk()
@@ -2096,8 +2104,13 @@ class SemanticScholarDownloader:
             # Returning 0 here would be indistinguishable from "no changes in
             # this file", which is how a totally failed refresh came to report
             # success. Let the caller see the failure.
-            logger.error(f"Error processing {operation_type} file {safe_url}: {e}")
+            logger.error(
+                f"Error processing {operation_type} file {safe_url}: {_redact_signed_url(e)}"
+            )
             raise
+        finally:
+            if response is not None:
+                response.close()
 
 def main():
     """Main function"""
