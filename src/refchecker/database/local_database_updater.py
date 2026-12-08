@@ -120,7 +120,7 @@ def _connect_sqlite(db_path: str) -> sqlite3.Connection:
     conn.execute('PRAGMA journal_mode=WAL')
     conn.execute('PRAGMA synchronous=NORMAL')
     conn.execute('PRAGMA cache_size=-64000')
-    conn.execute('PRAGMA temp_store=MEMORY')
+    conn.execute('PRAGMA temp_store=FILE')
     return conn
 
 
@@ -466,6 +466,7 @@ def _prepare_s2_database(db_path: str, api_key: Optional[str] = None) -> Databas
 def _iter_dblp_rows_from_xml_gz(xml_gz_path: str) -> Iterator[Tuple[str, str, str, str, Optional[int], Optional[str], Optional[str], str, Optional[str]]]:
     parser = ET.XMLPullParser(events=('start', 'end'))
     root: Optional[ET.Element] = None
+    depth = 0
 
     with gzip.open(xml_gz_path, 'rt', encoding='utf-8', errors='replace') as handle:
         for raw_line in handle:
@@ -475,11 +476,19 @@ def _iter_dblp_rows_from_xml_gz(xml_gz_path: str) -> Iterator[Tuple[str, str, st
                 tag = elem.tag.rsplit('}', 1)[-1] if isinstance(elem.tag, str) else ''
 
                 if event == 'start':
+                    depth += 1
                     if root is None and tag == 'dblp':
                         root = elem
                     continue
 
+                depth -= 1
+                if depth != 1 or root is None:
+                    continue
+                # Homepages and untitled records must be released too; DBLP has
+                # millions of these even though they never produce paper rows.
+                root.remove(elem)
                 if tag not in DBLP_PUBLICATION_TAGS:
+                    elem.clear()
                     continue
 
                 key = (elem.attrib.get('key') or '').strip()
@@ -538,8 +547,6 @@ def _iter_dblp_rows_from_xml_gz(xml_gz_path: str) -> Iterator[Tuple[str, str, st
                 )
 
                 elem.clear()
-                if root is not None and len(root) >= 512:
-                    root.clear()
 
     parser.close()
 

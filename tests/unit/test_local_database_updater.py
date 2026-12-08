@@ -5,6 +5,7 @@ import json
 import logging
 import sqlite3
 import tarfile
+import tracemalloc
 from contextlib import closing
 from unittest.mock import MagicMock
 
@@ -73,6 +74,34 @@ def test_build_dblp_database_from_xml_gz(tmp_path):
         assert json.loads(row['authors']) == ['Ashish Vaswani', 'Noam Shazeer']
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize('record', [
+    '<www key="homepages/test"><author>' + 'A' * 300 + '</author></www>\n',
+    '<article key="empty"><author>' + 'B' * 300 + '</author></article>\n',
+], ids=['homepages', 'untitled'])
+def test_dblp_parser_bounds_memory_for_skipped_records(tmp_path, record):
+    dump = tmp_path / 'dblp.xml.gz'
+    with gzip.open(dump, 'wt', encoding='utf-8') as handle:
+        handle.write('<dblp>\n')
+        for _ in range(80000):
+            handle.write(record)
+        handle.write(
+            '<article key="last"><title>A <i>nested</i> title</title>'
+            '<author>Last Author</author></article>\n</dblp>'
+        )
+
+    tracemalloc.start()
+    try:
+        rows = list(updater._iter_dblp_rows_from_xml_gz(str(dump)))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert len(rows) == 1
+    assert rows[0][1] == 'A nested title'
+    assert json.loads(rows[0][7]) == ['Last Author']
+    assert peak < 4 * 1024 * 1024
 
 
 @pytest.mark.parametrize('failure', ['connect', 'http', 'stream'])
@@ -1209,6 +1238,7 @@ class _FakeResponse:
         self.raw = _FakeRawStream(payload)
         self.status_code = 200
         self.headers = {}
+        self.closed = False
 
     def raise_for_status(self):
         return None
@@ -1217,6 +1247,9 @@ class _FakeResponse:
         raise AssertionError(
             "incremental ingest must decompress the archive, not read it as text"
         )
+
+    def close(self):
+        self.closed = True
 
 
 def _incremental_downloader(tmp_path, payload, monkeypatch):
@@ -1261,6 +1294,162 @@ def test_incremental_update_still_reads_uncompressed_diff(tmp_path, monkeypatch)
     downloader = _incremental_downloader(tmp_path, payload, monkeypatch)
     try:
         assert downloader._process_incremental_file('https://example/diff', 'update') == 1
+    finally:
+        downloader.close()
+
+
+@pytest.mark.parametrize('status', [400, 403])
+@pytest.mark.parametrize('entrypoint', ['core', 'cli'])
+def test_incremental_refresh_renews_rejected_signed_urls(
+    tmp_path, monkeypatch, caplog, status, entrypoint,
+):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    old_url = 'https://example/update.gz?Signature=old-secret'
+    fresh_url = 'https://example/update.gz?Signature=new-secret'
+    diff = {
+        'from_release': '2026-03-10', 'to_release': '2026-03-17',
+        'update_files': [old_url], 'delete_files': [],
+    }
+    expired = _FakeResponse(b'')
+    expired.status_code = status
+    expired.raise_for_status = MagicMock(side_effect=requests.HTTPError(
+        f'{status} Client Error for url: {old_url}', response=expired,
+    ))
+    renewed = _FakeResponse(b'')
+    renewed.json = lambda: {'diffs': [{**diff, 'update_files': [fresh_url]}]}
+    payload = _FakeResponse(_gzipped_jsonl([{'paperId': 'renewed', 'title': 'New'}]))
+    session = MagicMock()
+    session.get.side_effect = [expired, renewed, payload]
+    monkeypatch.setattr(downloader, 'session', session)
+    monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-03-17')
+    monkeypatch.setattr(downloader, 'close', lambda: None)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        with caplog.at_level(logging.INFO):
+            if entrypoint == 'core':
+                assert downloader.download_incremental_updates([diff]) is True
+            else:
+                monkeypatch.setattr(downloader, 'check_incremental_updates', lambda release: [diff])
+                monkeypatch.setattr(updater, 'SemanticScholarDownloader', lambda **kwargs: downloader)
+                assert updater.main(['--database', 's2', '--db-path', downloader.db_path]) == 0
+        assert [call.args[0] for call in session.get.call_args_list] == [
+            old_url,
+            'https://api.semanticscholar.org/datasets/v1/diffs/2026-03-10/to/2026-03-17/papers',
+            fresh_url,
+        ]
+        assert downloader.get_last_release_id() == '2026-03-17'
+        assert downloader.conn.execute('SELECT title FROM papers').fetchall() == [('New',)]
+        assert expired.closed and renewed.closed and payload.closed
+        assert 'old-secret' not in caplog.text
+        assert 'new-secret' not in caplog.text
+    finally:
+        SemanticScholarDownloader.close(downloader)
+
+
+@pytest.mark.parametrize('renewal', ['rejected-again', 'changed-manifest', 'api-failure'])
+def test_incremental_link_renewal_is_bounded_and_preserves_checkpoint(
+    tmp_path, monkeypatch, renewal,
+):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    diff = {
+        'from_release': '2026-03-10', 'to_release': '2026-03-17',
+        'update_files': ['https://example/update?token=old'],
+        'delete_files': [],
+    }
+    process = MagicMock(side_effect=_http_error(400))
+    monkeypatch.setattr(downloader, '_process_incremental_file', process)
+    response = _FakeResponse(b'')
+    response.json = lambda: {'diffs': [{
+        **diff, 'update_files': ['https://example/update?token=new'],
+        'delete_files': ['https://example/unexpected'] if renewal == 'changed-manifest' else [],
+    }]}
+    if renewal == 'api-failure':
+        response.raise_for_status = MagicMock(side_effect=_http_error(503))
+    session = MagicMock()
+    session.get.return_value = response
+    monkeypatch.setattr(downloader, 'session', session)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        assert downloader.download_incremental_updates([diff]) is False
+        assert process.call_count == (2 if renewal == 'rejected-again' else 1)
+        session.get.assert_called_once()
+        assert response.closed
+        assert downloader.get_last_release_id() == '2026-03-10'
+        assert downloader.conn.execute(
+            "SELECT key FROM metadata WHERE key LIKE 'incremental_file_%'"
+        ).fetchall() == []
+    finally:
+        downloader.close()
+
+
+def test_incremental_resume_skips_completed_files_across_processes(tmp_path, monkeypatch):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    diff = {
+        'from_release': '2026-03-10', 'to_release': '2026-03-17',
+        'update_files': ['https://example/one.gz?token=old', 'https://example/two.gz'],
+        'delete_files': ['https://example/delete.gz'],
+    }
+    process = MagicMock(side_effect=[1, RuntimeError('interrupted')])
+    monkeypatch.setattr(downloader, '_process_incremental_file', process)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        assert downloader.download_incremental_updates([diff]) is False
+        assert [call.args[0] for call in process.call_args_list] == diff['update_files']
+        assert downloader.get_last_release_id() == '2026-03-10'
+    finally:
+        downloader.close()
+
+    resumed = _incremental_downloader(tmp_path, b'', monkeypatch)
+    process = MagicMock(return_value=1)
+    monkeypatch.setattr(resumed, '_process_incremental_file', process)
+    monkeypatch.setattr(resumed, 'get_latest_release_id', lambda: '2026-03-17')
+    try:
+        diff['update_files'][0] = 'https://example/one.gz?token=renewed'
+        assert resumed.download_incremental_updates([diff]) is True
+        assert [call.args[0] for call in process.call_args_list] == [
+            'https://example/two.gz', 'https://example/delete.gz',
+        ]
+        assert resumed.get_last_release_id() == '2026-03-17'
+    finally:
+        resumed.close()
+
+
+def test_failed_diff_does_not_apply_later_releases(tmp_path, monkeypatch):
+    downloader = _incremental_downloader(tmp_path, b'', monkeypatch)
+    process = MagicMock(side_effect=[RuntimeError('failed'), 1])
+    monkeypatch.setattr(downloader, '_process_incremental_file', process)
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        assert downloader.download_incremental_updates([
+            {
+                'from_release': '2026-03-10', 'to_release': '2026-03-17',
+                'update_files': ['https://example/failed'], 'delete_files': [],
+            },
+            {
+                'from_release': '2026-03-17', 'to_release': '2026-03-24',
+                'update_files': ['https://example/later'], 'delete_files': [],
+            },
+        ]) is False
+        process.assert_called_once_with('https://example/failed', 'update')
+        assert downloader.get_last_release_id() == '2026-03-10'
+    finally:
+        downloader.close()
+
+
+def test_incremental_checkpoint_does_not_skip_release_published_during_ingest(
+    tmp_path, monkeypatch,
+):
+    downloader = _incremental_downloader(
+        tmp_path, _gzipped_jsonl([{'paperId': 'one', 'title': 'One'}]), monkeypatch,
+    )
+    monkeypatch.setattr(downloader, 'get_latest_release_id', lambda: '2026-03-24')
+    try:
+        downloader.set_last_release_id('2026-03-10')
+        assert downloader.download_incremental_updates([{
+            'from_release': '2026-03-10', 'to_release': '2026-03-17',
+            'update_files': ['https://example/update'], 'delete_files': [],
+        }]) is True
+        assert downloader.get_last_release_id() == '2026-03-17'
     finally:
         downloader.close()
 
