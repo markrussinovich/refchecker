@@ -41,6 +41,7 @@ import gzip
 import hashlib
 import re
 import shutil
+import tempfile
 import urllib.parse
 import dateutil.parser
 from datetime import datetime, timezone, timedelta
@@ -82,6 +83,7 @@ GZIP_MAGIC = b"\x1f\x8b"
 # The datasets API throttles diff requests hard; a short wait clears it.
 DIFF_RATE_LIMIT_RETRIES = 5
 DIFF_RATE_LIMIT_BACKOFF_SECONDS = 30
+INCREMENTAL_DOWNLOAD_ATTEMPTS = 3
 
 
 def _redact_signed_url(url: str) -> str:
@@ -126,25 +128,15 @@ class _PrefixedStream:
         self._prefix = b""
 
 
-def _iter_remote_json_lines(response, chunk_size: int = 1 << 20):
-    """Yield decoded lines from an HTTP response, transparently gunzipping.
+def _iter_json_lines(source, chunk_size: int = 1 << 20):
+    """Yield decoded lines from a binary stream, transparently gunzipping.
 
     The Semantic Scholar datasets API serves gzipped JSONL from S3 without a
     ``Content-Encoding`` header, so ``requests`` hands back the compressed
     bytes untouched. Iterating those as text yields binary garbage on every
     line -- which is exactly how incremental updates silently stopped applying.
     """
-    raw = getattr(response, "raw", None)
-    if raw is None:
-        prefix, source = b"", response
-    else:
-        # Undo any transport-level Content-Encoding, then sniff the payload.
-        try:
-            raw.decode_content = True
-        except AttributeError:
-            pass
-        prefix, source = raw.read(len(GZIP_MAGIC)) or b"", raw
-
+    prefix = source.read(len(GZIP_MAGIC)) or b""
     stream = _PrefixedStream(prefix, source)
     if prefix[:len(GZIP_MAGIC)] == GZIP_MAGIC:
         stream = gzip.GzipFile(fileobj=stream)
@@ -2013,6 +2005,42 @@ class SemanticScholarDownloader:
         
         return f"{size:.1f} {size_names[i]}"
 
+    def _download_incremental_archive(self, file_url, archive):
+        safe_url = _redact_signed_url(file_url)
+        for attempt in range(INCREMENTAL_DOWNLOAD_ATTEMPTS):
+            archive.seek(0)
+            archive.truncate()
+            response = None
+            try:
+                self._require_free_disk()
+                response = self.session.get(file_url, stream=True, timeout=300)
+                response.raise_for_status()
+                for chunk in response.iter_content(chunk_size=1 << 20):
+                    self._require_free_disk()
+                    archive.write(chunk)
+                archive.seek(0)
+                return
+            except (
+                requests.ConnectionError, requests.Timeout, requests.HTTPError,
+                requests.exceptions.ChunkedEncodingError,
+                requests.exceptions.ContentDecodingError,
+            ) as exc:
+                if isinstance(exc, requests.HTTPError):
+                    status = getattr(exc.response, "status_code", None)
+                    if status != 429 and (status is None or status < 500):
+                        raise
+                if attempt + 1 == INCREMENTAL_DOWNLOAD_ATTEMPTS:
+                    raise
+                logger.warning(
+                    f"Retrying interrupted download {safe_url} "
+                    f"({attempt + 1}/{INCREMENTAL_DOWNLOAD_ATTEMPTS}): "
+                    f"{_redact_signed_url(exc)}"
+                )
+            finally:
+                if response is not None:
+                    response.close()
+            time.sleep(2 ** attempt)
+
     def _process_incremental_file(self, file_url, operation_type):
         """
         Process a single incremental diff file (either updates or deletes)
@@ -2025,81 +2053,64 @@ class SemanticScholarDownloader:
             int: Number of records processed
         """
         safe_url = _redact_signed_url(file_url)
-        response = None
         try:
             logger.debug(f"Processing {operation_type} file: {safe_url}")
-            self._require_free_disk()
-            
-            # Download the file content
-            response = self.session.get(file_url, stream=True, timeout=300)
-            response.raise_for_status()
-            
-            records_processed = 0
-            cursor = self.conn.cursor()
-            malformed = _MalformedLineReporter(f"{operation_type} file {safe_url}")
-            
-            # Begin transaction for better performance
-            self.conn.execute("BEGIN TRANSACTION")
-            
-            try:
-                # Process the file line by line
-                for line_num, line in enumerate(_iter_remote_json_lines(response), 1):
-                    if not line.strip():
-                        continue
-                    
-                    try:
-                        record = json.loads(line.strip())
-                        
-                        if operation_type == "update":
-                            # Insert or update the record
-                            self._insert_paper(cursor, record)
-                        elif operation_type == "delete":
-                            # Delete the record by primary key
-                            paper_id = record.get("paperId")
-                            if not paper_id:
-                                # Fallback to corpusId if paperId not available
-                                corpus_id = record.get("corpusid") or record.get("corpusId")
-                                if corpus_id:
-                                    paper_id = str(corpus_id)
-                            
-                            if paper_id:
-                                cursor.execute("DELETE FROM papers WHERE paperId = ?", (paper_id,))
-                        
-                        records_processed += 1
-                        
-                        # Commit periodically for large files
-                        if records_processed % 10000 == 0:
-                            self.conn.commit()
-                            # Rows written by an incremental catch-up grow the
-                            # database itself, so re-check headroom as we go.
-                            self._require_free_disk()
-                            self.conn.execute("BEGIN TRANSACTION")
-                            logger.info(f"Processed {records_processed:,} {operation_type} records")
-                        
-                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
-                        malformed.record(line_num, e, records_processed)
-                        continue
-                    except SemanticScholarDiskSpaceError:
-                        # Raised by the periodic headroom check above, not by
-                        # the record. Counting it as a malformed line would
-                        # hide a full disk and keep writing rows until the
-                        # malformed-line abort threshold was reached.
-                        raise
-                    except Exception as e:
-                        malformed.record(line_num, e, records_processed)
-                        continue
-                
-                # Final commit
-                self.conn.commit()
-                malformed.summarise(records_processed)
-                logger.info(f"Completed processing {records_processed:,} {operation_type} records")
-                
-            except Exception as e:
-                self.conn.rollback()
-                raise e
-            
-            return records_processed
-            
+            # SQLite ingest can take hours; do not hold the HTTP stream open
+            # while writing rows. Keep only one compressed shard on the data disk.
+            with tempfile.TemporaryFile(dir=self.output_dir) as archive:
+                self._download_incremental_archive(file_url, archive)
+                records_processed = 0
+                cursor = self.conn.cursor()
+                malformed = _MalformedLineReporter(f"{operation_type} file {safe_url}")
+                self.conn.execute("BEGIN TRANSACTION")
+
+                try:
+                    for line_num, line in enumerate(_iter_json_lines(archive), 1):
+                        if not line.strip():
+                            continue
+
+                        try:
+                            record = json.loads(line.strip())
+
+                            if operation_type == "update":
+                                self._insert_paper(cursor, record)
+                            elif operation_type == "delete":
+                                paper_id = record.get("paperId")
+                                if not paper_id:
+                                    corpus_id = record.get("corpusid") or record.get("corpusId")
+                                    if corpus_id:
+                                        paper_id = str(corpus_id)
+
+                                if paper_id:
+                                    cursor.execute("DELETE FROM papers WHERE paperId = ?", (paper_id,))
+
+                            records_processed += 1
+
+                            if records_processed % 10000 == 0:
+                                self.conn.commit()
+                                self._require_free_disk()
+                                self.conn.execute("BEGIN TRANSACTION")
+                                logger.info(f"Processed {records_processed:,} {operation_type} records")
+
+                        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                            malformed.record(line_num, e, records_processed)
+                            continue
+                        except SemanticScholarDiskSpaceError:
+                            raise
+                        except Exception as e:
+                            malformed.record(line_num, e, records_processed)
+                            continue
+
+                    self.conn.commit()
+                    malformed.summarise(records_processed)
+                    logger.info(f"Completed processing {records_processed:,} {operation_type} records")
+
+                except Exception:
+                    self.conn.rollback()
+                    raise
+
+                return records_processed
+
         except Exception as e:
             # Returning 0 here would be indistinguishable from "no changes in
             # this file", which is how a totally failed refresh came to report
@@ -2108,10 +2119,6 @@ class SemanticScholarDownloader:
                 f"Error processing {operation_type} file {safe_url}: {_redact_signed_url(e)}"
             )
             raise
-        finally:
-            if response is not None:
-                response.close()
-
 def main():
     """Main function"""
     parser = argparse.ArgumentParser(description="Download and process Semantic Scholar paper metadata")
