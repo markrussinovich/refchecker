@@ -2007,7 +2007,7 @@ def _rate_limited_downloader(tmp_path, monkeypatch, responses):
     class _Resp:
         def __init__(self, status, payload=None):
             self.status_code = status
-            self._payload = payload or {}
+            self._payload = {} if payload is None else payload
             self.headers = {}
 
         def json(self):
@@ -2090,6 +2090,72 @@ def test_rate_limited_file_listing_is_retried(tmp_path, monkeypatch):
         files = downloader.list_files('2026-08-05', dataset='papers')
 
         assert len(files) == 1
+    finally:
+        downloader.close()
+
+
+def test_throttled_latest_release_uses_newest_listed_release(tmp_path, monkeypatch):
+    downloader = _rate_limited_downloader(
+        tmp_path, monkeypatch,
+        [(429, None)] * 5
+        + [(200, ['2026-08-05', '2026-12-01', '2026-03-17'])],
+    )
+    downloader.api_key = 'test-key'
+    calls = []
+    get = downloader.session.get
+
+    def _get(url, **kwargs):
+        calls.append((url, kwargs))
+        return get(url, **kwargs)
+
+    monkeypatch.setattr(downloader.session, 'get', _get)
+    try:
+        assert downloader.get_latest_release_id() == '2026-12-01'
+        assert downloader.get_latest_release_id() == '2026-12-01'
+        assert len(calls) == 6
+        assert calls[-1][0] == (
+            'https://api.semanticscholar.org/datasets/v1/release'
+        )
+        assert all(kwargs['headers'] == {'x-api-key': 'test-key'}
+                   for _, kwargs in calls)
+        assert downloader.get_last_release_id() == '2026-03-10'
+    finally:
+        downloader.close()
+
+
+@pytest.mark.parametrize('releases', [
+    [], {'release_id': '2026-12-01'}, [None],
+    ['latest'], ['2026-12-01', '2026-02-30'], ['2026-1-1'],
+])
+def test_invalid_release_list_does_not_claim_freshness(
+    tmp_path, monkeypatch, releases
+):
+    downloader = _rate_limited_downloader(
+        tmp_path, monkeypatch, [(429, None)] * 5 + [(200, releases)]
+    )
+    try:
+        with pytest.raises(ValueError):
+            downloader.get_latest_release_id()
+        assert not getattr(downloader, '_cached_latest_release_id', None)
+        assert downloader.get_last_release_id() == '2026-03-10'
+    finally:
+        downloader.close()
+
+
+def test_throttled_release_list_does_not_trigger_full_redownload(
+    tmp_path, monkeypatch
+):
+    downloader = _rate_limited_downloader(
+        tmp_path, monkeypatch, [(429, None)] * 10
+    )
+
+    def _must_not_run(*args, **kwargs):
+        raise AssertionError('rate limiting must not trigger a full dataset download')
+
+    monkeypatch.setattr(downloader, 'download_dataset_files', _must_not_run)
+    try:
+        assert downloader.refresh_database() is False
+        assert downloader.get_last_release_id() == '2026-03-10'
     finally:
         downloader.close()
 

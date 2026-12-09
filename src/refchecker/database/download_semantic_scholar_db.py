@@ -878,11 +878,30 @@ class SemanticScholarDownloader:
             if self.api_key:
                 headers["x-api-key"] = self.api_key
             
-            response = self._get_with_rate_limit_retry(url, headers=headers)
-            response.raise_for_status()
-            
-            data = response.json()
-            release_id = data.get("release_id")
+            try:
+                response = self._get_with_rate_limit_retry(url, headers=headers)
+                response.raise_for_status()
+                release_id = response.json().get("release_id")
+            except SemanticScholarRateLimitError:
+                logger.warning(
+                    "Latest-release metadata is rate limited; looking up the "
+                    "newest date in the official release list"
+                )
+                response = self._get_with_rate_limit_retry(
+                    "https://api.semanticscholar.org/datasets/v1/release",
+                    headers=headers,
+                )
+                response.raise_for_status()
+                releases = response.json()
+                if not isinstance(releases, list) or not releases or any(
+                    not isinstance(release, str)
+                    or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", release)
+                    for release in releases
+                ):
+                    raise ValueError("Invalid release list in API response")
+                for release in releases:
+                    datetime.strptime(release, "%Y-%m-%d")
+                release_id = max(releases)
             
             if not release_id:
                 raise ValueError("No release_id found in API response")
