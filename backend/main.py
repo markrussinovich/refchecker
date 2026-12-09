@@ -559,14 +559,14 @@ def _collect_data_dir_entry_sizes(data_dir: Path) -> List[Tuple[int, str]]:
     return sizes
 
 
-async def _run_database_refresh_subprocess(db_name: str, db_path: Path) -> None:
+async def _run_database_refresh_subprocess(db_name: str, db_path: Path) -> bool:
     """Refresh a configured local database in a background subprocess when supported."""
     repo_root = Path(__file__).resolve().parent.parent
     script_path = repo_root / "scripts" / "update_local_database.py"
     if not script_path.is_file():
         logger.error(f"Local database refresh script not found: {script_path}")
         _record_refresh_result(db_name, "failed", "refresh script not found")
-        return
+        return False
 
     _DB_REFRESH_STATE[db_name] = {
         "status": "running",
@@ -648,9 +648,10 @@ async def _run_database_refresh_subprocess(db_name: str, db_path: Path) -> None:
     if return_code == 0:
         logger.info(f"Background {DATABASE_LABELS.get(db_name, db_name)} refresh completed successfully for {db_path}")
         _record_refresh_result(db_name, "success", None)
-        return
+        return True
     logger.error(f"Background {DATABASE_LABELS.get(db_name, db_name)} refresh failed for {db_path} with exit code {return_code}")
     _record_refresh_result(db_name, "failed", f"exit code {return_code}")
+    return False
 
 
 async def _schedule_semantic_scholar_refresh() -> Optional[asyncio.Task]:
@@ -6964,6 +6965,9 @@ async def _start_db_download(db_name: str, db_path: Path, openalex_min_year: Opt
         elif t.exception() is not None:
             state.status = "failed"
             state.error = str(t.exception())
+        elif t.result() is not True:
+            state.status = "failed"
+            state.error = _DB_REFRESH_STATE.get(db_name, {}).get("detail") or "Database refresh failed"
         else:
             state.status = "success"
 

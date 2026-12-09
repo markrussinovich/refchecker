@@ -67,11 +67,13 @@ def backend_main(tmp_path, monkeypatch):
     temp_db = Database(str(tmp_path / "backend.db"))
     _run(temp_db.init_db())
     monkeypatch.setattr(api_main, "db", temp_db)
+    api_main._real_refresh = api_main._run_database_refresh_subprocess
     # Never let a test shell out to the multi-hour real refresh.
     launched = []
 
     async def _fake_refresh(db_name, db_path):
         launched.append((db_name, str(db_path)))
+        return True
 
     monkeypatch.setattr(api_main, "_run_database_refresh_subprocess", _fake_refresh)
     api_main._launched_refreshes = launched
@@ -230,6 +232,49 @@ def test_status_endpoint_requires_admin(backend_main):
     with pytest.raises(Exception) as exc:
         _run(api_main.get_local_database_status(user))
     assert "403" in str(exc.value) or "Admin" in str(exc.value)
+
+
+@pytest.mark.parametrize("return_code", [0, 1, -9, None])
+def test_download_status_matches_refresh_subprocess_outcome(
+    backend_main, tmp_path, monkeypatch, return_code,
+):
+    api_main = backend_main
+    db_file = tmp_path / "semantic_scholar.db"
+    _make_s2_db(db_file, snapshot="2026-03-17")
+    monkeypatch.setenv("REFCHECKER_DB_PATH", str(db_file))
+    monkeypatch.setattr(api_main, "get_logs_dir", lambda: tmp_path / "logs")
+    monkeypatch.setattr(api_main, "_run_database_refresh_subprocess", api_main._real_refresh)
+    if return_code is None:
+        monkeypatch.setattr(api_main, "__file__", str(tmp_path / "missing" / "backend" / "main.py"))
+
+    class Process:
+        async def wait(self):
+            return return_code
+
+    async def create_process(*args, **kwargs):
+        return Process()
+
+    monkeypatch.setattr(api_main.asyncio, "create_subprocess_exec", create_process)
+    admin = api_main.UserInfo(
+        id=1, email="a@example.com", name="a", provider="github", is_admin=True,
+    )
+
+    async def scenario():
+        await api_main._start_db_download("s2", db_file, None)
+        await api_main._DB_DOWNLOAD_TASKS["s2"].task
+        await asyncio.sleep(0)
+        return (
+            await api_main.get_database_download_status(admin),
+            await api_main.get_local_database_status(admin),
+        )
+
+    downloads, databases = _run(scenario())
+    task = downloads["tasks"]["s2"]
+    s2 = next(item for item in databases["databases"] if item["database"] == "s2")
+    expected = "success" if return_code == 0 else "failed"
+    assert task["status"] == s2["last_refresh"]["status"] == expected
+    assert task["error"] == s2["last_refresh"]["detail"]
+    assert s2["snapshot"] == "2026-03-17"
 
 
 def test_orphan_sweep_deletes_stale_staging_dir(backend_main, tmp_path, monkeypatch):
