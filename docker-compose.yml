@@ -30,6 +30,8 @@ services:
       - PAPERCLIP_API_KEY=${PAPERCLIP_API_KEY:-}
       # Data directory (inside container)
       - REFCHECKER_DATA_DIR=/app/data
+      # Keep downloaded AI-detection models on the persistent volume
+      - REFCHECKER_AI_DETECTION_MODEL_DIR=/app/data/ai-detection-models
       # GROBID server (uses the grobid service below)
       - GROBID_URL=http://grobid:8070
       # Multi-user auth
