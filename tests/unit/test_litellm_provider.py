@@ -5,6 +5,7 @@ in a fake ``litellm`` module and asserts the kwargs that reach
 ``litellm.completion`` and how the response is parsed back.
 """
 
+import asyncio
 import sys
 import types
 
@@ -110,6 +111,21 @@ def test_extraction_call_forwards_key_and_endpoint(fake_litellm):
     call = fake_litellm.calls[0]
     assert call["api_key"] == "sk-test"
     assert call["api_base"] == "http://localhost:8000/v1"
+
+
+def test_keyless_proxy_gets_placeholder_key(monkeypatch):
+    """The SDK rejects litellm_proxy/ calls with no key, even for open proxies."""
+    from refchecker.llm.providers import litellm_call_kwargs
+
+    monkeypatch.delenv("LITELLM_PROXY_API_KEY", raising=False)
+    monkeypatch.delenv("LITELLM_PROXY_ADMIN_KEY", raising=False)
+    url = "http://proxy:4000"
+    assert litellm_call_kwargs("litellm_proxy/m", None, url)["api_key"] == "not-needed"
+    assert litellm_call_kwargs("litellm_proxy/m", "sk-real", url)["api_key"] == "sk-real"
+    assert "api_key" not in litellm_call_kwargs("anthropic/m")
+
+    monkeypatch.setenv("LITELLM_PROXY_API_KEY", "sk-env")
+    assert "api_key" not in litellm_call_kwargs("litellm_proxy/m", None, url)
 
 
 def test_extraction_defaults_to_settings_model(fake_litellm):
@@ -371,6 +387,38 @@ def test_multiuser_rejects_litellm(monkeypatch):
 
     monkeypatch.setattr(main, "is_multiuser_mode", lambda: False)
     main._ensure_allowed_web_llm_provider("litellm")
+
+
+@pytest.mark.parametrize(
+    "status, source, error_part",
+    [(200, "live", None), (401, "fallback", "API key"), (404, "fallback", "HTTP 404")],
+)
+def test_model_lookup_queries_litellm_endpoint(monkeypatch, status, source, error_part):
+    """Fetch must ask the configured proxy, and say so when the proxy refuses."""
+    main = pytest.importorskip("backend.main")
+    httpx = pytest.importorskip("httpx")
+    calls = []
+
+    def fake_get(url, headers=None, timeout=None):
+        calls.append((url, headers))
+        return httpx.Response(
+            status, json={"data": [{"id": "local-llama"}]}, request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(main, "is_multiuser_mode", lambda: False)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    req = main._ListModelsRequest(
+        provider="litellm", api_key="sk-proxy", endpoint="http://proxy:4000/",
+    )
+    result = asyncio.run(main.list_llm_models(req, current_user=None))
+
+    assert calls == [("http://proxy:4000/models", {"Authorization": "Bearer sk-proxy"})]
+    assert result["source"] == source
+    if error_part is None:
+        assert result["models"] == ["litellm_proxy/local-llama"]
+        assert result["error"] is None
+    else:
+        assert error_part in result["error"]
 
 
 def test_config_validator_warns_on_unprefixed_model():
