@@ -63,6 +63,7 @@ vi.mock('../../utils/logger', () => ({
 }))
 
 import SettingsPanel from './SettingsPanel'
+import { useAiDetectionStore } from '../../stores/useAiDetectionStore'
 
 async function saveSemanticScholarKey() {
   render(<SettingsPanel theme="system" onThemeChange={vi.fn()} />)
@@ -337,5 +338,24 @@ describe('SettingsPanel local database disk', () => {
 
     expect(await screen.findByText(/1.0 GB free of 100 GB/)).toBeInTheDocument()
     expect(screen.getByText(/1 leftover refresh staging dir/)).toBeInTheDocument()
+  })
+})
+
+describe('SettingsPanel AI detector roster', () => {
+  it('offers Install only for detectors the backend can run', () => {
+    useAiDetectionStore.setState({
+      enabled: true,
+      backend: 'local',
+      detectors: [
+        { key: 'superannotate', label: 'SuperAnnotate', tier: 1, installable: true, installed: false },
+        { key: 'radar', label: 'RADAR', tier: 2, heavy: true, installable: false, installed: false },
+      ],
+    })
+    render(<SettingsPanel theme="system" onThemeChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /AI Detection/i }))
+
+    const row = (label) => within(screen.getByText(label).closest('li'))
+    expect(row('SuperAnnotate').getByRole('button', { name: 'Install' })).toBeEnabled()
+    expect(row('RADAR').getByRole('button', { name: 'Unavailable' })).toBeDisabled()
   })
 })
