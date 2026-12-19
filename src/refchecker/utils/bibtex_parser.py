@@ -174,9 +174,11 @@ def parse_bibtex_entry_content(entry_type: str, entry_key: str, content: str) ->
             value_start = i
             while i < len(content) and content[i] not in ',}':
                 i += 1
-            numeric_value = content[value_start:i].strip()
-            if numeric_value.isdecimal():
-                field_value = numeric_value
+            bare_value = content[value_start:i].strip()
+            # Numbers, page ranges (2980--2988) and raw macro tokens (jan) are
+            # kept as-is; macro expansion and concatenation are not attempted.
+            if re.fullmatch(r'\d+(?:\s*-{1,2}\s*\d+)?|[A-Za-z][A-Za-z0-9_:.-]*', bare_value):
+                field_value = bare_value
         
         if field_value:
             field_value = field_value.strip()

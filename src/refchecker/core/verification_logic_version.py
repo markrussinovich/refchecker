@@ -41,8 +41,10 @@ History:
         an accessible copy, including during ArXiv post-verification checks.
     9 - Bare numeric BibTeX years are preserved so incorrect cited years
         cannot disappear or be replaced by an inferred preprint year.
+    10 - Bare BibTeX macro tokens (month=jan) and page ranges
+        (pages=2980--2988) are preserved by the shared parser.
 """
 
-VERIFICATION_LOGIC_VERSION = 9
+VERIFICATION_LOGIC_VERSION = 10
 
 __all__ = ["VERIFICATION_LOGIC_VERSION"]

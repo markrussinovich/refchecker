@@ -247,6 +247,24 @@ class TestBibTeXValidationFixes(unittest.TestCase):
 
 
 class TestNumericBibTeXValues(unittest.TestCase):
+    def test_bare_macros_and_page_ranges_mixed_with_other_values(self):
+        from refchecker.utils.bibtex_parser import parse_bibtex_entries
+
+        entry = parse_bibtex_entries(
+            '@article{x, title = {Dense {Nets}}, month = jan, '
+            'pages = 2980--2988, journal = "Nature", year = 2017, '
+            'volume = 3, note = {a, b}}'
+        )[0]
+        self.assertEqual(entry['fields'], {
+            'title': 'Dense {Nets}',
+            'month': 'jan',
+            'pages': '2980--2988',
+            'journal': 'Nature',
+            'year': '2017',
+            'volume': '3',
+            'note': 'a, b',
+        })
+
     def test_numeric_fields_preserve_values_and_adjacent_fields(self):
         from refchecker.utils.bibtex_parser import parse_bibtex_entries
 
