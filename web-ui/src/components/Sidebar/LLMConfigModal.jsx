@@ -448,7 +448,7 @@ export default function LLMConfigModal({ isOpen, onClose, editConfig = null, pre
               ? selectedProvider?.requiresChatGPTLogin
                 ? 'Uses your ChatGPT plan for extraction and hallucination checks.'
                 : selectedProvider?.id === 'litellm'
-                  ? 'Any LiteLLM model id (bedrock/..., vertex_ai/..., ollama/...). Hallucination checks search the web when the model supports it.'
+                  ? 'Any LiteLLM model id (bedrock/..., vertex_ai/..., ollama/...). For your own LiteLLM server, enter its endpoint URL and click Fetch, or type litellm_proxy/<model>. Hallucination checks search the web when the model supports it.'
                   : 'Can be used for extraction and hallucination checks.'
               : 'Local vLLM is available for extraction only.'}
           </p>
@@ -652,7 +652,7 @@ export default function LLMConfigModal({ isOpen, onClose, editConfig = null, pre
               name="endpoint"
               value={formData.endpoint}
               onChange={handleChange}
-              placeholder={formData.provider === 'vllm' ? 'http://localhost:8000' : formData.provider === 'litellm' ? 'Only for self-hosted or Azure models' : 'https://your-resource.openai.azure.com'}
+              placeholder={formData.provider === 'vllm' ? 'http://localhost:8000' : formData.provider === 'litellm' ? 'Your LiteLLM server, e.g. http://localhost:4000' : 'https://your-resource.openai.azure.com'}
               className="w-full px-3 py-2 rounded-lg border focus:outline-none focus:ring-2"
               style={{
                 backgroundColor: 'var(--color-bg-secondary)',
