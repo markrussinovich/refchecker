@@ -18,7 +18,7 @@ from refchecker.core.source_suggestions import (
 )
 
 
-def hit(url, title="A similar paper"):
+def hit(url, title="A missing paper"):
     return SimpleNamespace(title=title, url=url, description="Related results")
 
 
@@ -124,6 +124,75 @@ def test_cli_and_web_link_candidates_preserve_verdict(entry, router, tmp_path):
         ReportBuilder(str(path), fmt).write_structured_report(payload)
         assert links[0]["url"] in path.read_text()
     assert json.loads((tmp_path / "json").read_text())["records"][0] == entry
+    assert (
+        "Title matches only. Check each source before citing it."
+        in (tmp_path / "text").read_text()
+    )
+
+
+def test_rejects_unrelated_and_missing_titles(router):
+    client, _ = router
+    entry = {
+        "status": "unverified",
+        "title": "A Completely Made Up Paper On Quantum Giraffes",
+    }
+    client.search.return_value = SimpleNamespace(
+        provider="nimble",
+        results=[
+            hit("https://example.org/1", "The evolution of giraffes"),
+            hit("https://example.org/2", "Quantum Physics - arXiv"),
+            hit("https://example.org/3", None),
+        ],
+    )
+    add_source_suggestions([entry])
+    client.search.assert_called_once()
+    assert "source_suggestions" not in entry
+
+
+def test_filter_before_deduplication_and_limit(router):
+    client, _ = router
+    entry = {"status": "unverified", "title": "A missing paper"}
+    url = "https://example.org/paper"
+    client.search.return_value = SimpleNamespace(
+        provider="nimble",
+        results=[
+            hit(url, "Index of publications"),
+            hit("https://example.org/2", "Citations"),
+            hit("https://example.org/3", "Search results"),
+            hit(url, "A Missing Paper, 2026"),
+        ],
+    )
+    add_source_suggestions([entry])
+    assert [item["url"] for item in entry["source_suggestions"]] == [url]
+
+
+def test_budget_limits_slow_searches_and_preserves_results(
+    router, monkeypatch
+):
+    client, _ = router
+    clock = Mock(return_value=0.0)
+    monkeypatch.setattr("refchecker.core.source_suggestions.monotonic", clock)
+    records = [
+        {"status": "unverified", "title": f"Study {i}"} for i in range(100)
+    ]
+
+    def slow_search(query, *, timeout, **kwargs):
+        clock.return_value += timeout
+        if clock.return_value > 10:
+            raise TimeoutError
+        return SimpleNamespace(
+            provider="nimble",
+            results=[hit("https://example.org/1", "Study 0")],
+        )
+
+    client.search.side_effect = slow_search
+    add_source_suggestions(records)
+    assert [c.kwargs["timeout"] for c in client.search.call_args_list] == [
+        10,
+        5,
+    ]
+    assert records[0]["source_suggestions"]
+    assert all("source_suggestions" not in r for r in records[1:])
 
 
 @pytest.mark.parametrize("failure", [False, True])

@@ -42,6 +42,7 @@ describe('ReferenceCard', () => {
     ]
     rerender(<ReferenceCard reference={{ ...ref, source_suggestions }} index={0} isCheckComplete />)
     expect(screen.getByText('Possible sources to review')).toBeInTheDocument()
+    expect(screen.getByText('Title matches only. Check each source before citing it.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Candidate' })).toHaveAttribute('href', 'https://example.org/paper')
     expect(screen.queryByText('Bad link')).not.toBeInTheDocument()
     expect(screen.getByText(/Could not verify: Citation/)).toBeInTheDocument()

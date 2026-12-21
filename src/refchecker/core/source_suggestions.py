@@ -1,9 +1,15 @@
 """Optional links for manual review after verification."""
 
 import logging
+from time import monotonic
 from urllib.parse import urlsplit
 
+from refchecker.config.settings import get_config
+from refchecker.utils.text_utils import calculate_title_similarity
+
 logger = logging.getLogger(__name__)
+SIMILARITY_THRESHOLD = get_config()["text_processing"]["similarity_threshold"]
+SEARCH_BUDGET_SECONDS = 15
 
 
 def add_source_option(parser):
@@ -52,7 +58,7 @@ def _query(record):
             or record.get("ref_venue_cited"),
         ),
     ]
-    return "\n".join(
+    return title, "\n".join(
         f"{name}: {value}"
         for name, value in fields
         if isinstance(value, (str, int)) and value
@@ -66,7 +72,7 @@ def _plain(value):
     )
 
 
-def _links(response):
+def _links(response, cited_title):
     links, seen = [], set()
     for hit in response.results:
         url = hit.url or ""
@@ -95,10 +101,17 @@ def _links(response):
             continue
         if key in seen:
             continue
+        title = _plain(hit.title)
+        if (
+            not title
+            or calculate_title_similarity(cited_title, title)
+            < SIMILARITY_THRESHOLD
+        ):
+            continue
         seen.add(key)
         links.append(
             {
-                "title": _plain(hit.title) or parts.hostname,
+                "title": title,
                 "url": url,
                 "snippet": _plain(hit.description)[:300],
                 "provider": response.provider,
@@ -110,7 +123,7 @@ def _links(response):
 
 
 def add_source_suggestions(records, *, cancelled=None):
-    """Attach links with one request per distinct citation query."""
+    """Share one time budget across the distinct citations in this pass."""
     queries = {}
     for record in records:
         if record and (query := _query(record)):
@@ -126,16 +139,23 @@ def add_source_suggestions(records, *, cancelled=None):
         return
 
     try:
+        deadline = monotonic() + SEARCH_BUDGET_SECONDS
         with WebRouter(use_environment=False) as router:
-            for query, matches in queries.items():
+            for (title, query), matches in queries.items():
                 if cancelled and cancelled():
                     break
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    logger.info("WebRouter search budget exhausted.")
+                    break
                 try:
-                    links = _links(
-                        router.search(
-                            query, max_results=5, timeout=10, data_apis=False
-                        )
+                    response = router.search(
+                        query,
+                        max_results=5,
+                        timeout=min(10, remaining),
+                        data_apis=False,
                     )
+                    links = _links(response, title)
                 except Exception:
                     # Keep the completed report if a provider fails.
                     logger.warning(
@@ -154,5 +174,6 @@ def source_lines(record):
     if links:
         title = record.get("ref_title") or record.get("title") or ""
         yield f"Possible sources to review for {_plain(title)}"
+        yield "  Title matches only. Check each source before citing it."
         for hit in links:
             yield f"  - {hit['title']} ({hit['provider']}) {hit['url']}"

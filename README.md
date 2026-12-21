@@ -520,7 +520,9 @@ The same flag works with `--paper-list` and `refchecker-webui check`. In the web
 
 Search is off by default. Enabling it sends cited titles and available authors, years and venues to external search providers, including Nimble. Consider whether you can share that metadata before using it for an unpublished bibliography. WebRouter uses keyless search with environment credentials disabled. It does not receive the full manuscript or fetch the linked pages.
 
-Each lookup requests five results with a ten-second timeout and displays up to three distinct links under **Possible sources to review**. JSON and JSONL records include these in `source_suggestions`. If the extra is missing, search fails or there are no results, verification still completes.
+The optional extra pins WebRouter to `0.19.0` because the order of keyless providers can change between releases. Each lookup requests five results. RefChecker keeps up to three distinct links whose titles meet its title similarity threshold. They appear under **Possible sources to review** and in the `source_suggestions` field in JSON and JSONL reports.
+
+Search has a 15-second budget per bibliography in the web app or per CLI run, including an entire `--paper-list`. Each lookup gets at most 10 seconds or the time remaining, whichever is shorter. When time runs out, you keep earlier matches. Missing dependencies, failed searches and unmatched titles leave the verification results unchanged.
 
 ## Hallucination Detection
 

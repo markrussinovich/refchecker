@@ -1246,6 +1246,7 @@ const ReferenceCard = memo(function ReferenceCard({ reference, index, displayInd
           {reference.status === 'unverified' && reference.source_suggestions?.length > 0 && (
             <div className="mt-2 space-y-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
               <strong>Possible sources to review</strong>
+              <div>Title matches only. Check each source before citing it.</div>
               {reference.source_suggestions.map(({ title, url, provider }) => (
                 /^https?:\/\//i.test(url) && (
                   <div key={url} className="break-words">
