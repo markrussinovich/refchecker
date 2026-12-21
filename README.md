@@ -505,6 +505,23 @@ Run `refchecker-webui check --help` for the full, authoritative flag list.
 
 ---
 
+## Optional source suggestions
+
+Use WebRouter to look for possible sources when a reference remains unverified and has no usable links. The lookup runs after verification. It leaves verdicts, counts and verified links unchanged. Similar titles can lead to different papers, so compare the source with the citation before using it.
+
+Install the optional extra in the environment running RefChecker. From a source checkout, run:
+
+```bash
+python -m pip install -e '.[webrouter]'
+academic-refchecker --paper references.bib --webrouter-sources --report-file review.json
+```
+
+The same flag works with `--paper-list` and `refchecker-webui check`. In the web UI, select **Find possible sources with WebRouter** for the current submission. API clients can pass `webrouter_sources=true` for a single check or batch.
+
+Search is off by default. Enabling it sends cited titles and available authors, years and venues to external search providers, including Nimble. Consider whether you can share that metadata before using it for an unpublished bibliography. WebRouter uses keyless search with environment credentials disabled. It does not receive the full manuscript or fetch the linked pages.
+
+Each lookup requests five results with a ten-second timeout and displays up to three distinct links under **Possible sources to review**. JSON and JSONL records include these in `source_suggestions`. If the extra is missing, search fails or there are no results, verification still completes.
+
 ## Hallucination Detection
 
 RefChecker automatically evaluates suspicious references for potential fabrication using deterministic filters, LLM deep web search, and metadata reverification.

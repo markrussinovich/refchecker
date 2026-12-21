@@ -2722,6 +2722,10 @@ class Database:
         # Seen Refs library doubles as a curation log. The status column
         # records the verdict; the UI can filter by status to hide
         # unverified ones when desired.
+        # Review links belong only to this check, never to a cached verdict.
+        if "source_suggestions" in ref:
+            ref = dict(ref)
+            ref.pop("source_suggestions")
         result_json = json.dumps(ref, default=str)
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute("PRAGMA busy_timeout=5000")

@@ -260,6 +260,9 @@ def build_check_parser(subparsers=None):
     parser.add_argument("--cache", type=str, metavar="DIR", default=None,
                         help="Cache PDFs / extracted bibliographies in DIR to speed up repeat runs")
 
+    from refchecker.core.source_suggestions import add_source_option
+    add_source_option(parser)
+
     # --- hallucination check (R56) -----------------------------------------
     parser.add_argument("--check-hallucinations", action="store_true",
                         help="Run the LLM hallucination check on each reference "
@@ -549,6 +552,7 @@ def _build_checker(args):
         hallucination_model=(args.hallucination_model if args.check_hallucinations else None),
         hallucination_api_key=(hallucination_api_key if args.check_hallucinations else None),
         hallucination_endpoint=(args.hallucination_endpoint if args.check_hallucinations else None),
+        webrouter_sources=args.webrouter_sources,
         ai_detection_enabled=ai_enabled,
         ai_detection_backend=(args.ai_detection or "local"),
         ai_detection_api_key=args.ai_detection_key,
@@ -692,6 +696,11 @@ def _print_human_report(output):
             print(f"  - x{c.get('co_citations')}  {c.get('title')}  {c.get('openalex_url')}")
         if sg.get("note"):
             print(f"  note: {sg['note']}")
+
+    from refchecker.core.source_suggestions import source_lines
+    for record in output.get("references", []):
+        for line in source_lines(record):
+            print(line)
 
     ai = output.get("ai_detection")
     if ai is not None and isinstance(ai, dict):

@@ -14,6 +14,7 @@ import re
 from typing import Any, Dict, IO, List, Optional
 
 from refchecker.core.hallucination_policy import check_author_hallucination, _detect_garbled_metadata
+from refchecker.core.source_suggestions import source_lines
 from refchecker.utils.text_utils import display_reference_value
 
 logger = logging.getLogger(__name__)
@@ -364,6 +365,8 @@ class ReportBuilder:
             'hallucination_found_year',
         ]
 
+        if any(record.get("source_suggestions") for record in records):
+            fieldnames.append("source_suggestions")
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction='ignore')
         writer.writeheader()
         for record in records:
@@ -375,6 +378,10 @@ class ReportBuilder:
             row['hallucination_found_title'] = assessment.get('found_title', '')
             row['hallucination_found_authors'] = assessment.get('found_authors', '')
             row['hallucination_found_year'] = assessment.get('found_year', '')
+            if row.get("source_suggestions"):
+                row["source_suggestions"] = " ".join(
+                    hit["url"] for hit in row["source_suggestions"]
+                )
             writer.writerow(row)
 
     def _write_text(self, f: IO, records: List[Dict[str, Any]], summary: Dict[str, Any]) -> None:
@@ -422,6 +429,8 @@ class ReportBuilder:
             if error_details:
                 f.write(f'    Details: {error_details}\n')
 
+            for line in source_lines(record):
+                f.write(f"    {line}\n")
             if verdict == 'LIKELY':
                 explanation = assessment.get('explanation', '')
                 if explanation:

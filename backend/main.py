@@ -1326,6 +1326,7 @@ class BatchUrlsRequest(BaseModel):
     # multi_run.run_detectors (compare); empty/1 keeps the single-detector path.
     ai_detection_detectors: Optional[List[str]] = None
     detection_mode: str = "both"
+    webrouter_sources: bool = False
 
 
 class TeamCreate(BaseModel):
@@ -2355,6 +2356,7 @@ async def start_check(
     # collects the repeats into a list; >1 routes through the compare path.
     ai_detection_detectors: Optional[List[str]] = Form(None),
     detection_mode: str = Form("both"),
+    webrouter_sources: bool = Form(False),
     current_user: UserInfo = Depends(require_user),
     http_request: Request = None,
 ):
@@ -2398,6 +2400,7 @@ async def start_check(
         ai_detection_consent = _form_default_value(ai_detection_consent)
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
+        webrouter_sources = _form_default_value(webrouter_sources)
         semantic_scholar_api_key = await _resolve_semantic_scholar_api_key(
             _form_default_value(semantic_scholar_api_key)
         )
@@ -2616,6 +2619,7 @@ async def start_check(
                 ai_detection_detectors=ai_detection_detectors,
                 paperclip_api_key=paperclip_api_key,
                 detection_mode=detection_mode,
+                webrouter_sources=webrouter_sources,
             )
         )
         slot_acquired = False  # ownership transferred to run_check's finally block
@@ -2664,6 +2668,7 @@ async def run_check(
     ai_detection_detectors: Optional[List[str]] = None,
     paperclip_api_key: Optional[str] = None,
     detection_mode: str = "both",
+    webrouter_sources: bool = False,
 ):
     """
     Run reference check in background and emit progress updates
@@ -2793,6 +2798,7 @@ async def run_check(
             ai_detection_detectors=ai_detection_detectors,
             paperclip_api_key=paperclip_api_key,
             detection_mode=detection_mode,
+            webrouter_sources=webrouter_sources,
         )
 
         # Run the check
@@ -5106,6 +5112,7 @@ async def start_batch_check(
                     ai_detection_service=request.ai_detection_service,
                     ai_detection_detectors=getattr(request, 'ai_detection_detectors', None),
                     detection_mode=getattr(request, 'detection_mode', 'both'),
+                    webrouter_sources=request.webrouter_sources,
                     paperclip_api_key=paperclip_api_key,
                 )
             )
@@ -5163,6 +5170,7 @@ async def start_batch_check_files(
     # collects the repeats into a list; >1 routes through the compare path.
     ai_detection_detectors: Optional[List[str]] = Form(None),
     detection_mode: str = Form("both"),
+    webrouter_sources: bool = Form(False),
     current_user: UserInfo = Depends(require_user),
     http_request: Request = None,
 ):
@@ -5190,6 +5198,7 @@ async def start_batch_check_files(
         ai_detection_consent = _form_default_value(ai_detection_consent)
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
+        webrouter_sources = _form_default_value(webrouter_sources)
 
         if not files or len(files) == 0:
             raise HTTPException(status_code=400, detail="No files provided")
@@ -5384,6 +5393,7 @@ async def start_batch_check_files(
                     ai_detection_detectors=ai_detection_detectors,
                     paperclip_api_key=paperclip_api_key,
                     detection_mode=detection_mode,
+                    webrouter_sources=webrouter_sources,
                 )
             )
             active_checks[session_id] = {
