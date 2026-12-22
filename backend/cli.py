@@ -29,6 +29,8 @@ import os
 import json
 import asyncio
 import argparse
+import contextlib
+import logging
 from pathlib import Path
 
 
@@ -717,8 +719,47 @@ def _print_human_report(output):
                 print(f"    (document-band: {agree})")
 
 
+@contextlib.contextmanager
+def _stdout_reserved_for_json():
+    """Keep log lines and stray prints off stdout while ``--json`` runs.
+
+    ``refchecker.core.refchecker`` attaches a root ``StreamHandler`` bound to
+    stdout when it is imported (that is what the ``academic-refchecker``
+    terminal output relies on). Under ``check --json`` stdout must carry only
+    the JSON document, so for the duration of the check those handlers are
+    pointed at stderr and ``print()`` output is redirected there too. Yields
+    the real stdout for the JSON itself; everything is restored on exit.
+    """
+    # Import first so its import-time stdout handler exists before we look.
+    import refchecker.core.refchecker  # noqa: F401
+
+    real_stdout = sys.stdout
+    moved = []
+    for handler in logging.getLogger().handlers:
+        if (
+            isinstance(handler, logging.StreamHandler)
+            and not isinstance(handler, logging.FileHandler)
+            and handler.stream in (real_stdout, sys.__stdout__)
+        ):
+            moved.append((handler, handler.setStream(sys.stderr)))
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            yield real_stdout
+    finally:
+        for handler, old_stream in moved:
+            handler.setStream(old_stream)
+
+
 def run_check(args):
     """Handler for the ``check`` subcommand."""
+    if getattr(args, "json", False) and not getattr(args, "list_detectors", False) \
+            and getattr(args, "paper", None):
+        with _stdout_reserved_for_json() as json_out:
+            return _run_check(args, json_out)
+    return _run_check(args, sys.stdout)
+
+
+def _run_check(args, json_out):
     # Registry-only query: no paper, no pipeline. Honors --json.
     if getattr(args, "list_detectors", False):
         return run_list_detectors(args)
@@ -743,8 +784,9 @@ def run_check(args):
         return 1
 
     if args.json:
-        json.dump(output, sys.stdout, indent=2, default=str, ensure_ascii=False)
-        sys.stdout.write("\n")
+        json.dump(output, json_out, indent=2, default=str, ensure_ascii=False)
+        json_out.write("\n")
+        json_out.flush()
     else:
         _print_human_report(output)
     return 0
