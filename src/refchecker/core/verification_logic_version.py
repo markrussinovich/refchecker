@@ -41,8 +41,10 @@ History:
         an accessible copy, including during ArXiv post-verification checks.
     9 - Bare numeric BibTeX years are preserved so incorrect cited years
         cannot disappear or be replaced by an inferred preprint year.
+    10 - Bare BibTeX macros and page ranges are preserved, so a cited venue
+        macro or page range is no longer treated as missing.
 """
 
-VERIFICATION_LOGIC_VERSION = 9
+VERIFICATION_LOGIC_VERSION = 10
 
 __all__ = ["VERIFICATION_LOGIC_VERSION"]
