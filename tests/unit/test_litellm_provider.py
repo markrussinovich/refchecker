@@ -393,7 +393,17 @@ def test_multiuser_rejects_litellm(monkeypatch):
     "status, source, error_part",
     [(200, "live", None), (401, "fallback", "API key"), (404, "fallback", "HTTP 404")],
 )
-def test_model_lookup_queries_litellm_endpoint(monkeypatch, status, source, error_part):
+@pytest.mark.parametrize(
+    "endpoint, models_url",
+    [
+        ("http://proxy:4000/", "http://proxy:4000/models"),
+        ("http://proxy:4000/v1", "http://proxy:4000/v1/models"),
+        ("http://proxy:4000/v1/chat/completions", "http://proxy:4000/v1/models"),
+    ],
+)
+def test_model_lookup_queries_litellm_endpoint(
+    monkeypatch, endpoint, models_url, status, source, error_part,
+):
     """Fetch must ask the configured proxy, and say so when the proxy refuses."""
     main = pytest.importorskip("backend.main")
     httpx = pytest.importorskip("httpx")
@@ -408,11 +418,11 @@ def test_model_lookup_queries_litellm_endpoint(monkeypatch, status, source, erro
     monkeypatch.setattr(main, "is_multiuser_mode", lambda: False)
     monkeypatch.setattr(httpx, "get", fake_get)
     req = main._ListModelsRequest(
-        provider="litellm", api_key="sk-proxy", endpoint="http://proxy:4000/",
+        provider="litellm", api_key="sk-proxy", endpoint=endpoint,
     )
     result = asyncio.run(main.list_llm_models(req, current_user=None))
 
-    assert calls == [("http://proxy:4000/models", {"Authorization": "Bearer sk-proxy"})]
+    assert calls == [(models_url, {"Authorization": "Bearer sk-proxy"})]
     assert result["source"] == source
     if error_part is None:
         assert result["models"] == ["litellm_proxy/local-llama"]

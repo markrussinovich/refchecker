@@ -10151,12 +10151,14 @@ async def list_llm_models(req: _ListModelsRequest, current_user: UserInfo = Depe
                 source = "live"
         elif provider == "litellm" and endpoint:
             # Self-hosted LiteLLM proxy. Chat calls go to <endpoint>/chat/completions,
-            # so list <endpoint>/models: an endpoint that works here works there too.
+            # so apply the same endpoint normalization and list <endpoint>/models.
             # The litellm_proxy/ prefix makes the SDK route the model to the endpoint.
             import httpx
+            from refchecker.llm.providers import _strip_completions_suffix
+            base_url = _strip_completions_suffix(endpoint).rstrip("/")
             headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
             r = await asyncio.to_thread(
-                httpx.get, endpoint.rstrip("/") + "/models", headers=headers, timeout=6.0,
+                httpx.get, base_url + "/models", headers=headers, timeout=6.0,
             )
             if r.status_code == 200:
                 models = sorted({
