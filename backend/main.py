@@ -10149,8 +10149,37 @@ async def list_llm_models(req: _ListModelsRequest, current_user: UserInfo = Depe
             if r.status_code == 200:
                 models = sorted({m["id"] for m in r.json().get("data", []) if m.get("id")})
                 source = "live"
+        elif provider == "litellm" and endpoint:
+            # Self-hosted LiteLLM proxy. Chat calls go to <endpoint>/chat/completions,
+            # so apply the same endpoint normalization and list <endpoint>/models.
+            # The litellm_proxy/ prefix makes the SDK route the model to the endpoint.
+            import httpx
+            from refchecker.llm.providers import _strip_completions_suffix
+            base_url = _strip_completions_suffix(endpoint).rstrip("/")
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            r = await asyncio.to_thread(
+                httpx.get, base_url + "/models", headers=headers, timeout=6.0,
+            )
+            if r.status_code == 200:
+                models = sorted({
+                    f"litellm_proxy/{m['id']}" for m in r.json().get("data", []) if m.get("id")
+                })
+                source = "live"
+            elif r.status_code in (401, 403):
+                error = "The LiteLLM endpoint rejected the request. Enter its API key and try again."
+            else:
+                error = f"The LiteLLM endpoint returned HTTP {r.status_code} for {r.request.url}"
+                if not api_key:
+                    error += ". If the server needs an API key, enter it and try again."
     except Exception as e:
         error = str(e)
+        if provider == "litellm" and os.path.exists("/.dockerenv") and (
+            urlparse(endpoint or "").hostname in ("localhost", "127.0.0.1", "::1")
+        ):
+            error += (
+                ". RefChecker runs in Docker, where localhost is the container itself; "
+                "use host.docker.internal to reach your computer."
+            )
         logger.info("Live model lookup failed for %s: %s", provider, e)
 
     if not models:

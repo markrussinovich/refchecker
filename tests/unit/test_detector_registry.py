@@ -13,6 +13,7 @@ Covers, with NO network and NO real ML weights:
 """
 
 import sys
+import types
 
 import pytest
 
@@ -144,6 +145,34 @@ def test_install_status_remove_roundtrip_mocked(monkeypatch, detector_dir_env):
     # Remove it.
     mm.delete_detector(key)
     assert mm.is_detector_installed(key) is False
+
+
+@pytest.mark.parametrize("key", ["desklib", "superannotate"])
+def test_download_disables_xet_when_hub_already_imported(monkeypatch, detector_dir_env, key):
+    """The hub caches HF_HUB_DISABLE_XET at import, so the env var alone is too
+    late; with Xet still on, a blocked ``hf_xet`` import fails the download."""
+    _install_via_mock(monkeypatch, key)
+    hub = sys.modules["huggingface_hub"]
+    hub.constants = types.SimpleNamespace(HF_HUB_DISABLE_XET=False)
+    monkeypatch.setenv("HF_HUB_DISABLE_XET", "0")
+    monkeypatch.setenv("HF_HUB_DOWNLOAD_TIMEOUT", "30")
+    monkeypatch.setitem(sys.modules, "hf_xet", types.ModuleType("hf_xet"))
+    write_files = hub.snapshot_download
+
+    def snapshot_download(repo_id, local_dir, **kw):
+        if not hub.constants.HF_HUB_DISABLE_XET:
+            raise ValueError("To use optimized download using Xet storage, ...")
+        write_files(repo_id, local_dir, **kw)
+
+    hub.snapshot_download = snapshot_download
+    if key == mm.DEFAULT_DETECTOR:
+        monkeypatch.setattr(mm, "_status", {"state": "idle"})
+        mm._download_worker()
+    else:
+        monkeypatch.setattr(mm, "_detector_status", {})
+        mm._detector_download_worker(key)
+
+    assert mm.is_detector_installed(key), mm.detector_status(key)["log"]
 
 
 def test_install_refuses_tier2_without_download(monkeypatch, detector_dir_env):

@@ -188,9 +188,9 @@ export const getDetectors = () => api.get('/ai-detection/detectors')
 // detectors are large multi-GB downloads handled by a background job the FE
 // polls via getDetectors().
 export const installDetector = (key) =>
-  api.post(`/ai-detection/detectors/${encodeURIComponent(key)}/install`, null, { timeout: 0 })
+  api.post(`/ai-detection/install/${encodeURIComponent(key)}`, null, { timeout: 0 })
 export const removeDetector = (key) =>
-  api.delete(`/ai-detection/detectors/${encodeURIComponent(key)}`)
+  api.delete(`/ai-detection/model/${encodeURIComponent(key)}`)
 
 // OpenReview venue scanning
 export const fetchOpenReviewList = (venue, status = 'accepted') =>
