@@ -98,6 +98,7 @@ export default function InputSection() {
   const [bulkUrls, setBulkUrls] = useState('')
   const [bulkFiles, setBulkFiles] = useState([])
   const [bulkMode, setBulkMode] = useState('urls') // urls or files
+  const [webrouterSources, setWebrouterSources] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   
   const { 
@@ -124,6 +125,7 @@ export default function InputSection() {
     const onOpenFile = (e) => {
       const f = e.detail?.file
       if (!f) return
+      setWebrouterSources(false)
       setInputMode('file')
       const ok = fileUpload.handleFile(f)
       // Flag for auto-submit once the file lands in state. We don't call
@@ -136,6 +138,7 @@ export default function InputSection() {
     const onCheckUrl = (e) => {
       const url = e.detail?.url
       if (!url) return
+      setWebrouterSources(false)
       setInputMode('url')
       setInputValue(url)
       setPendingAutoSubmit(true)
@@ -219,6 +222,7 @@ export default function InputSection() {
       const paperclipKey = keyStore.getKey('paperclip')
       if (paperclipKey) formData.append('paperclip_api_key', paperclipKey)
       appendAiDetection(formData)
+      if (webrouterSources) formData.append('webrouter_sources', 'true')
 
       logger.info('Check', 'Initiating check request', { 
         mode: inputMode, 
@@ -283,6 +287,7 @@ export default function InputSection() {
       logger.error('InputSection', 'Failed to start check', error)
       setError(error.response?.data?.detail || error.message || 'Failed to start check')
     } finally {
+      setWebrouterSources(false)
       setIsSubmitting(false)
     }
   }
@@ -353,6 +358,7 @@ export default function InputSection() {
           semantic_scholar_api_key: ssKey,
           paperclip_api_key: paperclipKey,
           ...(aiDetectionValues() || {}),
+          ...(webrouterSources && { webrouter_sources: true }),
         })
       } else {
         // File batch
@@ -377,6 +383,7 @@ export default function InputSection() {
         if (ssKey) formData.append('semantic_scholar_api_key', ssKey)
         if (paperclipKey) formData.append('paperclip_api_key', paperclipKey)
         appendAiDetection(formData)
+        if (webrouterSources) formData.append('webrouter_sources', 'true')
 
         response = await api.startBatchFileCheck(formData)
       }
@@ -429,6 +436,7 @@ export default function InputSection() {
       logger.error('InputSection', 'Failed to start bulk check', error)
       setError(error.response?.data?.detail || error.message || 'Failed to start bulk check')
     } finally {
+      setWebrouterSources(false)
       setIsSubmitting(false)
     }
   }
@@ -603,6 +611,20 @@ export default function InputSection() {
           />
         )}
       </div>
+
+      {!isChecking && !isComplete && (
+        <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+          <input type="checkbox" className="mt-1" checked={webrouterSources} disabled={isSubmitting}
+            onChange={(event) => setWebrouterSources(event.target.checked)} />
+          <span>
+            Find possible sources with WebRouter
+            <span className="block text-xs">
+              For unresolved references, send cited titles, authors, years and venues to external
+              search providers including Nimble. Results are for manual review only.
+            </span>
+          </span>
+        </label>
+      )}
 
       {/* Action buttons */}
       <div className="flex items-center gap-3">

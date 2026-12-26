@@ -32,6 +32,22 @@ vi.mock('../../utils/tauriBridge', async () => {
 })
 
 describe('ReferenceCard', () => {
+  it('shows late source links separately and keeps the unverified status', () => {
+    const ref = { title: 'Citation', status: 'unverified', errors: [], warnings: [] }
+    const { rerender } = render(<ReferenceCard reference={ref} index={0} isCheckComplete />)
+    expect(screen.queryByText('Possible sources to review')).not.toBeInTheDocument()
+    const source_suggestions = [
+      { title: 'Candidate', url: 'https://example.org/paper', provider: 'nimble' },
+      { title: 'Bad link', url: 'javascript:void(0)', provider: 'nimble' },
+    ]
+    rerender(<ReferenceCard reference={{ ...ref, source_suggestions }} index={0} isCheckComplete />)
+    expect(screen.getByText('Possible sources to review')).toBeInTheDocument()
+    expect(screen.getByText('Title matches only. Check each source before citing it.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Candidate' })).toHaveAttribute('href', 'https://example.org/paper')
+    expect(screen.queryByText('Bad link')).not.toBeInTheDocument()
+    expect(screen.getByText(/Could not verify: Citation/)).toBeInTheDocument()
+  })
+
   it('warns when no context was located without claiming the reference is unused', () => {
     const previousId = useHistoryStore.getState().selectedCheckId
     useHistoryStore.setState({ selectedCheckId: 42 })

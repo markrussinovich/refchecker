@@ -144,6 +144,22 @@ describe('InputSection bulk mode', () => {
     })
   })
 
+  it('sends the optional source lookup only for the selected batch', async () => {
+    render(<InputSection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk' }))
+    const option = screen.getByRole('checkbox', { name: /possible sources with WebRouter/i })
+    expect(option).not.toBeChecked()
+    fireEvent.click(option)
+    fireEvent.change(screen.getByPlaceholderText(/Enter one URL or ArXiv ID per line/i), {
+      target: { value: '2401.12345' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Check 1 Paper' }))
+    await waitFor(() => expect(mocks.startBatchCheck).toHaveBeenCalledWith(
+      expect.objectContaining({ webrouter_sources: true }),
+    ))
+    await waitFor(() => expect(option).not.toBeChecked())
+  })
+
   it('forwards browser-stored keys when starting a bulk URL batch', async () => {
     render(<InputSection />)
 

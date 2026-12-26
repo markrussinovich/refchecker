@@ -1243,6 +1243,22 @@ const ReferenceCard = memo(function ReferenceCard({ reference, index, displayInd
             </div>
           )}
 
+          {reference.status === 'unverified' && reference.source_suggestions?.length > 0 && (
+            <div className="mt-2 space-y-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              <strong>Possible sources to review</strong>
+              <div>Title matches only. Check each source before citing it.</div>
+              {reference.source_suggestions.map(({ title, url, provider }) => (
+                /^https?:\/\//i.test(url) && (
+                  <div key={url} className="break-words">
+                    <a href={url} target="_blank" rel="noopener noreferrer" className="underline">
+                      {title || url}
+                    </a> · {provider}
+                  </div>
+                )
+              ))}
+            </div>
+          )}
+
           {/* Hallucination assessment */}
           {reference.hallucination_assessment?.verdict === 'LIKELY' && !foundMetadataMatchesCitation && (
             <div className="flex items-start gap-2 text-xs mt-1" style={{ color: 'var(--color-hallucination)' }}>
@@ -1452,6 +1468,7 @@ const ReferenceCard = memo(function ReferenceCard({ reference, index, displayInd
     prev.errors === next.errors &&
     prev.warnings === next.warnings &&
     prev.suggestions === next.suggestions &&
+    prev.source_suggestions === next.source_suggestions &&
     (prev.matched_database ?? null) === (next.matched_database ?? null) &&
     prev.authoritative_urls === next.authoritative_urls
   )

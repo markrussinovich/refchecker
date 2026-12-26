@@ -1182,7 +1182,8 @@ class ProgressRefChecker:
                  ai_detection_detectors: Optional[List[str]] = None,
                  paperclip_api_key: Optional[str] = None,
                  detection_mode: str = "both",
-                 enrich_enabled: bool = True):
+                 enrich_enabled: bool = True,
+                 webrouter_sources: bool = False):
         """
         Initialize the progress-aware refchecker
 
@@ -1230,6 +1231,7 @@ class ProgressRefChecker:
         # default). The CLI exposes a `--no-enrich` opt-out which sets this to
         # False so verification results carry no backfilled counts/abstract/tldr.
         self.enrich_enabled = bool(enrich_enabled)
+        self.webrouter_sources = webrouter_sources
         # Detection mode: "references" (verify refs only — the default behaviour),
         # "ai_only" (skip reference extraction + verification, just analyze the
         # body text for AI-generated content), or "both". AI-only implies the
@@ -2687,6 +2689,19 @@ class ProgressRefChecker:
             # NameError on every text-paste run.
             results, errors_count, warnings_count, suggestions_count, unverified_count, verified_count, refs_with_errors, refs_with_warnings_only, refs_with_suggestions_only, refs_verified, hallucination_count = \
                 await self._check_references_parallel(references, total_refs, extraction_method=extraction_method)
+
+            if self.webrouter_sources:
+                from refchecker.core.source_suggestions import add_source_suggestions
+
+                await asyncio.to_thread(
+                    add_source_suggestions, results,
+                    cancelled=self.cancel_event.is_set if self.cancel_event else None,
+                )
+                await self._check_cancelled()
+                for result in results:
+                    if result and result.get("source_suggestions") and self.progress_callback:
+                        # Updating links is not another sighting in the identity cache.
+                        await self.progress_callback("reference_result", result)
 
             # Per-stage extraction counts for the Summary chip
             # (Regex / LLM / Hallucination LLM). The deterministic

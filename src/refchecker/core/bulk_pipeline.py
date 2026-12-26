@@ -752,6 +752,8 @@ def run_bulk_paper_check(root_checker: Any, input_specs: Sequence[str], debug_mo
 
     ordered_results = [result_map[index] for index in sorted(result_map)]
     _apply_bulk_results(root_checker, ordered_results)
+    if getattr(root_checker, "webrouter_sources", False):
+        root_checker.suggest_sources()
     _print_bulk_final_summary(root_checker)
     root_checker.write_all_errors_to_file()
     if root_checker.report_file:
