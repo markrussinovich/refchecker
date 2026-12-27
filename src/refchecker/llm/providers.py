@@ -202,6 +202,14 @@ def litellm_call_kwargs(model: str, api_key: Optional[str] = None, endpoint: Opt
         kwargs['api_key'] = api_key
     if endpoint:
         kwargs['api_base'] = _strip_completions_suffix(endpoint)
+    if (
+        model.startswith("litellm_proxy/")
+        and not kwargs.get("api_key")
+        and not (os.getenv("LITELLM_PROXY_API_KEY") or os.getenv("LITELLM_PROXY_ADMIN_KEY"))
+    ):
+        # A proxy may run without auth, but the SDK refuses to send a request
+        # with no key at all. A proxy that does need one rejects the placeholder.
+        kwargs["api_key"] = "not-needed"
     return kwargs
 
 

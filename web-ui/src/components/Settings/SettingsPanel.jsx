@@ -859,8 +859,8 @@ export default function SettingsPanel({ theme, onThemeChange }) {
                 const busy = !!aiDetection.detectorBusy[d.key]
                 const err = aiDetection.detectorError[d.key]
                 const heavy = d.tier === 2 || d.heavy
-                // A heavy detector with no runtime/host support is disabled.
-                const unavailable = d.available === false
+                // The backend has no runner for these and refuses to install them.
+                const unavailable = d.installable === false
                 const sizeLabel = d.size_bytes ? fmtMB(d.size_bytes) : (d.size || null)
                 return (
                   <li key={d.key} className="rounded-lg p-2.5 border"
@@ -947,7 +947,7 @@ export default function SettingsPanel({ theme, onThemeChange }) {
                           <button
                             type="button"
                             disabled={busy || unavailable}
-                            title={unavailable ? 'This detector is not available on your system.' : undefined}
+                            title={unavailable ? 'This detector cannot be run in this version of RefChecker.' : undefined}
                             onClick={() => aiDetection.installDetectorByKey(d.key)}
                             className="px-3 py-1.5 rounded-lg text-sm font-medium"
                             style={{ backgroundColor: accent, color: 'white', opacity: (busy || unavailable) ? 0.5 : 1, cursor: (busy || unavailable) ? 'not-allowed' : 'pointer' }}

@@ -428,6 +428,24 @@ def _set_progress(mb: float, total_mb: float) -> None:
             _status["message"] = msg
 
 
+def _disable_xet() -> None:
+    """Force plain HTTP downloads in this process (the Xet backend can stall).
+
+    huggingface_hub reads ``HF_HUB_DISABLE_XET`` once, at import, so setting the
+    env var is not enough if anything in the server imported it earlier; the
+    loaded constant has to be updated too. Do NOT block ``import hf_xet`` here
+    instead: the hub still sees the package as installed, picks Xet, and the
+    download fails.
+    """
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
+    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
+    try:
+        from huggingface_hub import constants
+        constants.HF_HUB_DISABLE_XET = True
+    except Exception:  # noqa: BLE001 - a missing hub is reported by the caller
+        pass
+
+
 def _fetch_sizes() -> tuple:
     """(total_mb, max_weight_bytes) from repo metadata — for the % display and
     the completeness check. (total_mb, 0) on failure."""
@@ -529,9 +547,7 @@ def _download_supervised(dest: Path, total_mb: float, expected_weight: int) -> b
 def _download_in_process(dest: Path, total_mb: float, expected_weight: int) -> bool:
     """Source install: in-process snapshot_download with Xet disabled + a live
     size reporter (no frozen-bundle Xet-stall concerns here)."""
-    os.environ["HF_HUB_DISABLE_XET"] = "1"
-    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
-    sys.modules.setdefault("hf_xet", None)
+    _disable_xet()
     try:
         from huggingface_hub import snapshot_download
     except Exception as exc:  # noqa: BLE001
@@ -863,15 +879,13 @@ def _detector_download_worker(key: str) -> None:
             "log": _detector_status.get(key, {}).get("log", []),
             "message": f"Downloading {repo}…",
         }
-    os.environ["HF_HUB_DISABLE_XET"] = "1"
-    os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
-    sys.modules.setdefault("hf_xet", None)
     ok = False
     try:
         from . import runtime_manager
         runtime_manager.ensure_on_path()
     except Exception:  # noqa: BLE001
         pass
+    _disable_xet()
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         from huggingface_hub import snapshot_download

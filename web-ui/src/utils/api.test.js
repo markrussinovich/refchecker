@@ -68,3 +68,20 @@ describe('batch api helpers', () => {
     })
   })
 })
+
+describe('AI detector api helpers', () => {
+  // Paths must match the routes in backend/main.py.
+  it('posts to the detector install endpoint', () => {
+    api.installDetector('superannotate')
+
+    expect(mocks.apiInstance.post).toHaveBeenCalledWith(
+      '/ai-detection/install/superannotate', null, { timeout: 0 },
+    )
+  })
+
+  it('deletes through the per-detector model endpoint', () => {
+    api.removeDetector('superannotate')
+
+    expect(mocks.apiInstance.delete).toHaveBeenCalledWith('/ai-detection/model/superannotate')
+  })
+})
