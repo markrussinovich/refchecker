@@ -27,6 +27,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from refchecker.utils.text_utils import normalize_title_words
+
 # Status / band colours are the RefChecker app's REAL design tokens
 # (web-ui/src/index.css). Keeping these identical to the live UI means a shared
 # report is recognisably the same product, not a generic look-alike. The full
@@ -665,7 +667,8 @@ def _llm_found_matches_citation(ref: Dict[str, Any]) -> bool:
         return False
     if a.get("verdict") != "LIKELY" or not a.get("link"):
         return False
-    if _norm_meta(a.get("found_title")) != _norm_meta(ref.get("title")):
+    cited_title = normalize_title_words(str(ref.get("title") or ""))
+    if not cited_title or cited_title != normalize_title_words(str(a.get("found_title") or "")):
         return False
     if not _authors_substantially_match(ref.get("authors"), a.get("found_authors")):
         return False

@@ -9,6 +9,8 @@ import unicodedata
 import html
 from typing import List, Optional
 
+from Levenshtein import ratio as levenshtein_ratio
+
 logger = logging.getLogger(__name__)
 
 
@@ -5725,6 +5727,39 @@ def format_corrected_plaintext(original_reference, corrected_data, error_entry):
     return citation_text
 
 
+# Letters outside the Latin and Greek blocks (CJK, Hangul, Cyrillic, ...).
+_NON_LATIN_LETTER_RE = re.compile(r'[^\W\d_a-zA-Z\u00aa-\u03ff\u1e00-\u1fff\u2100-\u214f\ufb00-\ufb06]')
+
+_CJK_LETTER_RE = re.compile(r'[\u3041-\u30ff\u3400-\u9fff\uac00-\ud7a3\U00020000-\U000323AF]')
+
+
+def normalize_title_words(title: str) -> str:
+    """Normalize title keys without discarding letters or combining marks."""
+    normalized = unicodedata.normalize('NFKC', title).lower()
+    words = (char if unicodedata.category(char)[0] in 'LMN' else ' ' for char in normalized)
+    return ' '.join(''.join(words).split())
+
+
+def _both_non_latin(title1: str, title2: str) -> bool:
+    """Whether both titles contain letters that ASCII-only comparison drops.
+
+    Without those letters, two unrelated Japanese or Chinese titles that both
+    contain "AI" would be compared as "ai" and "ai".
+    """
+    # NFKC first, so that math letters such as "𝑥" count as Latin.
+    return all(
+        _NON_LATIN_LETTER_RE.search(unicodedata.normalize('NFKC', str(title or '')))
+        for title in (title1, title2)
+    )
+
+
+def _compact_titles(title1: str, title2: str) -> tuple:
+    """Lowercase both titles and drop everything but letters and digits."""
+    if _both_non_latin(title1, title2):
+        return tuple(normalize_title_words(t).replace(' ', '') for t in (title1, title2))
+    return tuple(re.sub(r'[^a-z0-9]+', '', t.lower()) for t in (title1, title2))
+
+
 def titles_align_with_subtitle_tolerance(cited_title: str, actual_title: str) -> bool:
     """v0.7.68: tolerate subtitle differences when comparing two titles.
 
@@ -5756,11 +5791,22 @@ def titles_align_with_subtitle_tolerance(cited_title: str, actual_title: str) ->
     if not cited_title or not actual_title:
         return False
 
+    keep_all_letters = _both_non_latin(cited_title, actual_title)
+    # CJK titles say as much in about half the characters.
+    min_head = 10 if keep_all_letters and all(
+        _CJK_LETTER_RE.search(unicodedata.normalize('NFKC', title))
+        for title in (cited_title, actual_title)
+    ) else 20
+
     def _norm_subtitle_keep_colon(s: str) -> str:
         s = strip_html_markup(strip_latex_commands(s or ''))
         s = s.lower().strip()
         # keep colons (subtitle separator); strip other punctuation
-        s = re.sub(r"[^a-z0-9:\s]+", " ", s)
+        if keep_all_letters:
+            pieces = unicodedata.normalize('NFKC', s).split(':')
+            return ':'.join(normalize_title_words(piece).replace(' ', '') for piece in pieces)
+        else:
+            s = re.sub(r"[^a-z0-9:\s]+", " ", s)
         s = re.sub(r"\s+", " ", s).strip()
         return s
 
@@ -5771,21 +5817,26 @@ def titles_align_with_subtitle_tolerance(cited_title: str, actual_title: str) ->
     if nc == na:
         return True
 
+    # Different subtitles can distinguish two works with the same head.
+    # Keep the legacy English tolerance, but compare the full Unicode titles.
+    if keep_all_letters and ':' in nc and ':' in na:
+        return False
+
     # 1) Head-before-colon match — handles "X: subtitle" vs "X".
     nc_head = nc.split(':', 1)[0].strip()
     na_head = na.split(':', 1)[0].strip()
-    if nc_head and na_head and nc_head == na_head and len(nc_head) >= 20:
+    if nc_head and na_head and nc_head == na_head and len(nc_head) >= min_head:
         return True
 
     # 2) Strict prefix-extension — handles subtitle appended without colon,
     #    or colon on one side and the other side just stops at the head.
     shorter, longer = (nc, na) if len(nc) <= len(na) else (na, nc)
     if longer.startswith(shorter):
-        if len(shorter) >= max(20, int(0.7 * len(longer))):
+        if len(shorter) >= max(min_head, int(0.7 * len(longer))):
             return True
 
     # 3) Same after dropping all subtitles on both sides.
-    if nc_head and na_head and nc_head == na_head and len(nc_head) >= 12:
+    if not keep_all_letters and nc_head and na_head and nc_head == na_head and len(nc_head) >= 12:
         # Shorter threshold allowed when BOTH sides have a colon, because
         # then the subtitles are genuinely additional metadata.
         if ':' in nc and ':' in na:
@@ -5801,7 +5852,11 @@ def titles_align_with_subtitle_tolerance(cited_title: str, actual_title: str) ->
     #    chars so short fragments can't spuriously match.
     def _norm_plain(s: str) -> str:
         s = strip_html_markup(strip_latex_commands(s or '')).lower()
-        return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]+", " ", s)).strip()
+        if keep_all_letters:
+            return normalize_title_words(s).replace(' ', '')
+        else:
+            s = re.sub(r"[^a-z0-9\s]+", " ", s)
+        return re.sub(r"\s+", " ", s).strip()
 
     def _clauses(orig: str):
         # Split the ORIGINAL (period-bearing) title on sentence ('. ') and
@@ -5844,8 +5899,13 @@ def titles_match_with_typo_tolerance(cited_title: str, actual_title: str, max_di
     """
     if not cited_title or not actual_title:
         return False
-    n1 = normalize_paper_title(cited_title)
-    n2 = normalize_paper_title(actual_title)
+    cited_clean = normalize_extracted_title_artifacts(strip_latex_commands(strip_html_markup(cited_title)))
+    actual_clean = normalize_extracted_title_artifacts(strip_latex_commands(strip_html_markup(actual_title)))
+    if _both_non_latin(cited_clean, actual_clean):
+        n1, n2 = _compact_titles(cited_clean, actual_clean)
+    else:
+        n1 = normalize_paper_title(cited_title)
+        n2 = normalize_paper_title(actual_title)
     if not n1 or not n2:
         return False
     if n1 == n2:
@@ -5889,8 +5949,7 @@ def compare_titles_with_latex_cleaning(cited_title: str, database_title: str) ->
     artifact_database = normalize_extracted_title_artifacts(clean_database)
     if artifact_cited and artifact_cited == artifact_database:
         return 1.0
-    compact_cited = re.sub(r'[^A-Za-z0-9]+', '', artifact_cited).lower()
-    compact_database = re.sub(r'[^A-Za-z0-9]+', '', artifact_database).lower()
+    compact_cited, compact_database = _compact_titles(artifact_cited, artifact_database)
     if compact_cited and compact_cited == compact_database:
         return 1.0
 
@@ -5912,8 +5971,7 @@ def is_missing_title_spacing_artifact(cited_title: str, found_title: str) -> boo
 
     cited_clean = normalize_extracted_title_artifacts(strip_latex_commands(strip_html_markup(cited_title)))
     found_clean = normalize_extracted_title_artifacts(strip_latex_commands(strip_html_markup(found_title)))
-    cited_compact = re.sub(r'[^A-Za-z0-9]+', '', cited_clean).lower()
-    found_compact = re.sub(r'[^A-Za-z0-9]+', '', found_clean).lower()
+    cited_compact, found_compact = _compact_titles(cited_clean, found_clean)
     if not cited_compact or cited_compact != found_compact:
         return False
 
@@ -6013,10 +6071,13 @@ def calculate_title_similarity(title1: str, title2: str) -> float:
     if t1 == t2:
         return 1.0
 
-    compact_t1 = re.sub(r'[^a-z0-9]+', '', t1)
-    compact_t2 = re.sub(r'[^a-z0-9]+', '', t2)
+    compact_t1, compact_t2 = _compact_titles(t1, t2)
     if compact_t1 and compact_t1 == compact_t2:
         return 1.0
+    if _both_non_latin(t1, t2):
+        # The word overlap below cannot see a small spelling variation in a
+        # title written without spaces.
+        return levenshtein_ratio(compact_t1, compact_t2) if compact_t1 and compact_t2 else 0.0
     
     # Handle common technical term variations before other processing
     # This helps with terms like "mmWave" vs "mm wave", "AI-driven" vs "AI driven", etc.

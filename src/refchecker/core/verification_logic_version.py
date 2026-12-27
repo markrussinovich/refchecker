@@ -43,8 +43,10 @@ History:
         cannot disappear or be replaced by an inferred preprint year.
     10 - Bare BibTeX macros and page ranges are preserved, so a cited venue
         macro or page range is no longer treated as missing.
+    11 - Title verification preserves non-Latin letters and handles distinct
+        subtitles as part of the title for those scripts.
 """
 
-VERIFICATION_LOGIC_VERSION = 10
+VERIFICATION_LOGIC_VERSION = 11
 
 __all__ = ["VERIFICATION_LOGIC_VERSION"]

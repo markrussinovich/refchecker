@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
+from refchecker.utils.text_utils import normalize_title_words
 
 # Module logger. Several call sites in this file (Seen-Refs backstop,
 # fernet decrypt warnings, etc.) reference `logger` directly; without
@@ -252,11 +253,12 @@ def _authors_substantially_match(cited_authors: Any, found_authors_text: Any) ->
 
 def _llm_found_metadata_matches_citation(ref: Dict[str, Any]) -> bool:
     assessment = ref.get("hallucination_assessment") or {}
+    cited_title = normalize_title_words(str(ref.get("title") or ""))
     return (
         assessment.get("verdict") == "LIKELY"
         and bool(assessment.get("link"))
-        and _normalize_for_metadata_comparison(assessment.get("found_title"))
-            == _normalize_for_metadata_comparison(ref.get("title"))
+        and bool(cited_title)
+        and cited_title == normalize_title_words(str(assessment.get("found_title") or ""))
         and _authors_substantially_match(ref.get("authors"), assessment.get("found_authors"))
         and (not ref.get("year") or str(ref.get("year")) in str(assessment.get("found_year") or ""))
     )
@@ -2570,12 +2572,7 @@ class Database:
 
     @staticmethod
     def _normalize_title(title: Optional[str]) -> str:
-        if not title:
-            return ""
-        # Collapse whitespace, lowercase, strip non-alphanumerics for fuzzy
-        # equivalence ("BERT: Pre-training..." == "BERT Pre training").
-        import re
-        return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+        return normalize_title_words(title or "")
 
     @staticmethod
     def _doi_from_authoritative_urls(ref: Dict[str, Any]) -> Optional[str]:
@@ -2779,6 +2776,14 @@ class Database:
         }) == 1
 
     @staticmethod
+    def _cached_citation_title_matches(ref: Dict[str, Any], result: Dict[str, Any]) -> bool:
+        original = result.get("original_reference")
+        if not isinstance(original, dict):
+            original = result
+        titles = (str(item.get("title") or "").strip() for item in (ref, original, result))
+        return len({normalize_title_words(title) or title for title in titles}) == 1
+
+    @staticmethod
     def _different_version_kinds(first: Optional[str], second: Optional[str]) -> bool:
         def kind(identity: Optional[str]) -> Optional[str]:
             identity = identity or ""
@@ -2814,9 +2819,11 @@ class Database:
                 data["result"] = json.loads(data.get("result_json") or "{}")
             except Exception:
                 data["result"] = {}
-            # A work identity does not identify the citation's year. Reuse
-            # only the verdict for the same year; otherwise run shared checks.
+            # A work identity can be attached to a citation with a different
+            # year or title. A stored verdict only applies to the same fields.
             if not self._cached_citation_year_matches(ref, data["result"]):
+                return None
+            if not self._cached_citation_title_matches(ref, data["result"]):
                 return None
             return data
 

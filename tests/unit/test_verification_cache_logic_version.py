@@ -78,6 +78,22 @@ class TestCachedResultIsCurrent:
 
 
 class TestCacheReplay:
+    @pytest.mark.parametrize('cached_title,cited_title', [
+        ('AIロボットと医療倫理', 'AIによる架空都市の降雪量予測'),
+        ('AIによる架空都市の降雪量予測', 'AIロボットと医療倫理'),
+    ])
+    def test_same_doi_with_different_japanese_title_must_be_reverified(self, tmp_path, cached_title, cited_title):
+        async def run():
+            db = Database(str(tmp_path / 'titles.db'))
+            await db.init_db()
+            cached = {'title': cached_title, 'year': 2019, 'doi': '10.7248/jjrhi.58.343'}
+            await db.upsert_verified_reference(dict(cached, original_reference=dict(cached)))
+
+            assert await db.lookup_verified_reference(cached) is not None
+            assert await db.lookup_verified_reference(dict(cached, title=cited_title)) is None
+
+        _run(run())
+
     @pytest.mark.parametrize('cached_year,cited_year', [(2016, 2015), (2015, 2016)])
     def test_same_doi_with_different_year_must_be_reverified(self, tmp_path, cached_year, cited_year):
         async def run():

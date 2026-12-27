@@ -23,6 +23,9 @@ from refchecker.utils.text_utils import (
     normalize_diacritics,
     normalize_paper_title,
     compare_titles_with_latex_cleaning,
+    is_missing_title_spacing_artifact,
+    titles_align_with_subtitle_tolerance,
+    titles_match_with_typo_tolerance,
     compare_authors
 )
 from refchecker.utils.url_utils import extract_arxiv_id_from_url
@@ -43,6 +46,74 @@ def test_title_similarity_handles_missing_word_spacing_artifact():
 
     assert calculate_title_similarity(cited, found) == 1.0
     assert compare_titles_with_latex_cleaning(cited, found) == 1.0
+
+
+@pytest.mark.parametrize('cited,found', [
+    # Only the ASCII letters or digits agree; the works are unrelated.
+    ('AIによる気象予測の誤差評価', 'AIロボットと医療倫理'),
+    ('人工智能AI在医学影像中的应用', 'AI与版权法'),
+    ('深層学習による画像認識の研究 2', '二次元流れの研究 2'),
+    ('Применение GPT в медицине', 'Правовые вопросы GPT'),
+])
+def test_unrelated_non_latin_titles_are_not_identical(cited, found):
+    assert calculate_title_similarity(cited, found) < 0.6
+    assert compare_titles_with_latex_cleaning(cited, found) < 0.6
+    assert not titles_match_with_typo_tolerance(cited, found)
+    assert not is_missing_title_spacing_artifact(cited, found)
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('刺激ある AI コミュニティの復活', '刺激あるAIコミュニティの復活'),
+    ('制御工学におけるRiccati方程式の役割', '制御工学における Riccati 方程式の役割'),
+])
+def test_non_latin_titles_ignore_spacing(cited, found):
+    assert calculate_title_similarity(cited, found) == 1.0
+    assert compare_titles_with_latex_cleaning(cited, found) == 1.0
+    assert titles_match_with_typo_tolerance(cited, found)
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('AIを用いたデータベース構築の取扱い', 'AIを用いたデータベース構築の取り扱い'),
+    ('AIによる医療画像の診断支援', 'AIによる医療画像診断支援システム'),
+    ('Transformerによる日本語処理', 'Transformerによる日本語処理：事例研究'),
+    ('Transformer による日本語処理', 'Transformerによる日本語処理：大規模コーパスを用いた事例研究'),
+])
+def test_non_latin_titles_allow_small_variations_and_subtitles(cited, found):
+    assert compare_titles_with_latex_cleaning(cited, found) >= 0.8
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('日本語論文における<i>H</i><sub>2</sub>Oの解析', '日本語論文におけるH2Oの解析'),
+    ('A study of <i>𝑥</i>-regular graphs', 'A study of 𝑥-regular graphs'),
+])
+def test_typo_tolerance_still_ignores_markup(cited, found):
+    assert titles_match_with_typo_tolerance(cited, found)
+
+
+def test_bilingual_record_still_matches_its_english_title():
+    cited = 'Top-down effects in rice-fish culture'
+    found = '水田養魚におけるトップダウン効果 Top-down effects in rice-fish culture'
+    assert compare_titles_with_latex_cleaning(cited, found) == 1.0
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('深層学習による画像認識：医療診断への応用', '深層学習による画像認識：自動運転における物体検出'),
+    ('Исследование: влияние искусственного интеллекта на медицину',
+     'Исследование: квантовая механика в физике твердого тела'),
+])
+def test_non_latin_titles_compare_both_subtitles(cited, found):
+    assert not titles_align_with_subtitle_tolerance(cited, found)
+    assert compare_titles_with_latex_cleaning(cited, found) < 0.8
+
+
+def test_japanese_title_can_omit_subtitle_and_underscores():
+    assert titles_align_with_subtitle_tolerance(
+        'AIを用いた_データベース_構築', 'ＡＩを用いたデータベース構築：事例研究')
+
+
+def test_typo_tolerance_folds_latin_accents_in_japanese_title():
+    assert titles_match_with_typo_tolerance(
+        'RényiエントロピーとSchrödinger方程式', 'RenyiエントロピーとSchrodinger方程式')
 
 
 class TestNameMatching:

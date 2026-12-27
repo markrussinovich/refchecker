@@ -5,6 +5,13 @@ export const normalizeForMetadataComparison = (value) => String(value || '')
   .replace(/[^a-z0-9]+/g, ' ')
   .trim()
 
+// Mirrors normalize_title_words in the Python verifier and history/export code.
+export const normalizeTitleWords = (value) => String(value || '')
+  .normalize('NFKC')
+  .toLowerCase()
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+  .trim()
+
 export const lastNameTokens = (authors) => (authors || [])
   .map(author => String(author || '').trim().split(/\s+/).filter(Boolean).pop()?.toLowerCase())
   .filter(Boolean)
@@ -57,10 +64,12 @@ const authorsSubstantiallyMatch = (citedAuthors, foundAuthorsText) => {
 
 export const llmFoundMetadataMatchesCitation = (reference = {}) => {
   const assessment = reference.hallucination_assessment || {}
+  const citedTitle = normalizeTitleWords(reference.title)
 
   return assessment.verdict === 'LIKELY'
     && Boolean(assessment.link)
-    && normalizeForMetadataComparison(assessment.found_title) === normalizeForMetadataComparison(reference.title)
+    && Boolean(citedTitle)
+    && normalizeTitleWords(assessment.found_title) === citedTitle
     && authorsSubstantiallyMatch(reference.authors, assessment.found_authors)
     && (!reference.year || String(assessment.found_year || '').includes(String(reference.year)))
 }
