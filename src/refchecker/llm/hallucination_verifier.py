@@ -1378,11 +1378,11 @@ class LLMHallucinationVerifier:
         The author-overlap guard calls this only after the found authors
         substantially match the cited authors.
         """
-        import re
+        from refchecker.utils.text_utils import normalize_title_words
 
         def normalize(title: str) -> list[str]:
             return [
-                token for token in re.sub(r'[^a-z0-9]+', ' ', (title or '').lower()).split()
+                token for token in normalize_title_words(str(title or '')).split()
                 if token not in {'a', 'an', 'the'}
             ]
 

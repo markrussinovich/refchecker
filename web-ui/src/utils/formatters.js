@@ -2,6 +2,7 @@
  * Formatting utilities
  */
 import { shouldSuppressVenueWarning, venuesCoreMatch } from './venueAbbreviations'
+import { normalizeTitleWords } from './referenceStatus'
 
 /**
  * Pick the singular or plural form of a noun for a count.
@@ -384,12 +385,12 @@ const _foldText = (s) =>
     .replace(/[̀-ͯ]/g, '')   // strip combining diacritics
     .toLowerCase()
 
-const _normalizeTitle = (s) =>
-  _foldText(s)
-    .replace(/\\[a-z]+\s*\{([^}]*)\}/gi, '$1')   // strip simple LaTeX commands
-    .replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+const _normalizeTitle = (s) => normalizeTitleWords(
+  String(s || '')
+    .normalize('NFKD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .replace(/\\[a-z]+\s*\{([^}]*)\}/gi, '$1')
+)
 
 const _normalizeYear = (s) => {
   const m = String(s ?? '').match(/\b(?:19|20)\d{2}\b/)
@@ -558,8 +559,10 @@ export function isCosmeticDifference(errorType, cited, actual) {
   if (cited == null || actual == null) return false
   const t = String(errorType || '').toLowerCase()
   switch (t) {
-    case 'title':
-      return _normalizeTitle(cited) === _normalizeTitle(actual)
+    case 'title': {
+      const normalizedCited = _normalizeTitle(cited)
+      return Boolean(normalizedCited) && normalizedCited === _normalizeTitle(actual)
+    }
     case 'year': {
       const c = _normalizeYear(cited)
       const a = _normalizeYear(actual)

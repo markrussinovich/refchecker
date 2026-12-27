@@ -32,7 +32,7 @@ from backend.auth import is_multiuser_mode
 from backend.database import get_data_dir
 from backend.reference_status import classify_verification_result, split_errors_and_warnings
 
-from refchecker.utils.text_utils import extract_latex_references
+from refchecker.utils.text_utils import extract_latex_references, normalize_title_words
 from refchecker.utils.url_utils import extract_arxiv_id_from_url, construct_semantic_scholar_url
 from refchecker.utils.reference_fixups import fixup_reference_fields
 from refchecker.services.pdf_processor import PDFProcessor
@@ -66,11 +66,8 @@ def _llm_found_metadata_matches_citation(result: Dict[str, Any]) -> bool:
     if assessment.get('verdict') != 'LIKELY' or not assessment.get('link'):
         return False
 
-    def normalize(value: Any) -> str:
-        return re.sub(r'[^a-z0-9]+', ' ', str(value or '').lower()).strip()
-
-    cited_title = normalize(result.get('title'))
-    found_title = normalize(assessment.get('found_title'))
+    cited_title = normalize_title_words(str(result.get('title') or ''))
+    found_title = normalize_title_words(str(assessment.get('found_title') or ''))
     if not cited_title or cited_title != found_title:
         return False
 

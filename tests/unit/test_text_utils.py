@@ -23,6 +23,9 @@ from refchecker.utils.text_utils import (
     normalize_diacritics,
     normalize_paper_title,
     compare_titles_with_latex_cleaning,
+    is_missing_title_spacing_artifact,
+    titles_align_with_subtitle_tolerance,
+    titles_match_with_typo_tolerance,
     compare_authors
 )
 from refchecker.utils.url_utils import extract_arxiv_id_from_url
@@ -43,6 +46,44 @@ def test_title_similarity_handles_missing_word_spacing_artifact():
 
     assert calculate_title_similarity(cited, found) == 1.0
     assert compare_titles_with_latex_cleaning(cited, found) == 1.0
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('AI による保圧切換の最適化', 'AI 技術による聴覚リハビリテーション'),
+    ('AIによる気象予測の誤差評価', 'AIロボットと医療倫理'),
+    ('人工智能AI在医学影像中的应用', 'AI与版权法'),
+    ('Применение GPT в медицине', 'Правовые вопросы GPT'),
+])
+def test_unrelated_non_latin_titles_are_not_identical(cited, found):
+    assert calculate_title_similarity(cited, found) < 0.6
+    assert compare_titles_with_latex_cleaning(cited, found) < 0.6
+    assert not titles_match_with_typo_tolerance(cited, found)
+    assert not is_missing_title_spacing_artifact(cited, found)
+
+
+@pytest.mark.parametrize('cited,found', [
+    ('刺激ある AI コミュニティの復活', '刺激あるAIコミュニティの復活'),
+    ('制御工学におけるRiccati方程式の役割', '制御工学における Riccati 方程式の役割'),
+])
+def test_non_latin_titles_ignore_spacing(cited, found):
+    assert calculate_title_similarity(cited, found) == 1.0
+    assert compare_titles_with_latex_cleaning(cited, found) == 1.0
+    assert titles_match_with_typo_tolerance(cited, found)
+
+
+def test_non_latin_titles_allow_subtitle_and_fullwidth_variants():
+    assert compare_titles_with_latex_cleaning(
+        'Transformerによる日本語処理',
+        'Transformerによる日本語処理：事例研究',
+    ) >= 0.8
+    assert titles_align_with_subtitle_tolerance(
+        'AIを用いた_データベース_構築',
+        'ＡＩを用いたデータベース構築：事例研究',
+    )
+    assert not titles_align_with_subtitle_tolerance(
+        '深層学習による画像認識：医療診断への応用',
+        '深層学習による画像認識：自動運転における物体検出',
+    )
 
 
 class TestNameMatching:
