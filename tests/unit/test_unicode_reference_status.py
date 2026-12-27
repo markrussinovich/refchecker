@@ -2,6 +2,11 @@ import pytest
 
 from backend.database import Database, _get_effective_reference_status
 from backend.export import _effective_status
+from backend.refchecker_wrapper import (
+    ProgressRefChecker,
+    _llm_found_metadata_matches_citation as _wrapper_llm_found_metadata_matches_citation,
+)
+from refchecker.llm.hallucination_verifier import LLMHallucinationVerifier
 
 
 @pytest.mark.parametrize('title,found_title,verified', [
@@ -12,6 +17,7 @@ from backend.export import _effective_status
 def test_history_and_export_require_a_nonempty_matching_title(title, found_title, verified):
     ref = {
         'status': 'hallucination', 'title': title, 'year': 2019, 'authors': ['T. Author'],
+        'errors': [{'error_type': 'unverified'}],
         'hallucination_assessment': {
             'verdict': 'LIKELY', 'link': 'https://doi.org/10.7248/jjrhi.58.343',
             'found_title': found_title, 'found_year': '2019', 'found_authors': 'T. Author',
@@ -19,6 +25,21 @@ def test_history_and_export_require_a_nonempty_matching_title(title, found_title
     }
     assert _get_effective_reference_status(ref, True) == ('verified' if verified else 'hallucination')
     assert _effective_status(ref) == ('verified' if verified else 'hallucinated')
+    assert _wrapper_llm_found_metadata_matches_citation(ref) is verified
+    stats = ProgressRefChecker._compute_ref_stats(ref)
+    assert stats['verified_count'] == (1 if verified else 0)
+    assert stats['hallucination_count'] == (0 if verified else 1)
+
+
+def test_compatible_prefix_guard_preserves_non_latin_letters():
+    assert not LLMHallucinationVerifier._titles_are_compatible_prefixes(
+        'AI GPTによる架空都市の降雪量予測',
+        'AI GPTによる医療倫理の考察',
+    )
+    assert LLMHallucinationVerifier._titles_are_compatible_prefixes(
+        'Fairness and Machine Learning',
+        'Fairness and Machine Learning: Limitations and Opportunities',
+    )
 
 
 def test_distinct_japanese_titles_have_distinct_seen_reference_keys():
