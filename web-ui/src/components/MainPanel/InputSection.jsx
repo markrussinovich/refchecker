@@ -99,6 +99,7 @@ export default function InputSection() {
   const [bulkFiles, setBulkFiles] = useState([])
   const [bulkMode, setBulkMode] = useState('urls') // urls or files
   const [webrouterSources, setWebrouterSources] = useState(false)
+  const [webrouterMissing, setWebrouterMissing] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   
   const { 
@@ -117,6 +118,13 @@ export default function InputSection() {
   const { fetchHistory, clearSelection, selectCheck } = useHistoryStore()
   
   const fileUpload = useFileUpload()
+
+  // If this request fails, the server still rejects a lookup it cannot run.
+  useEffect(() => {
+    api.getWebrouterStatus()
+      .then(({ data }) => setWebrouterMissing(data?.available === false))
+      .catch((error) => logger.warn('InputSection', 'WebRouter status unavailable', error))
+  }, [])
 
   // Drag-drop on the whole window + "Open With → RefChecker" from the OS
   // both push the file in via this DOM event so we don't duplicate the
@@ -614,13 +622,16 @@ export default function InputSection() {
 
       {!isChecking && !isComplete && (
         <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-          <input type="checkbox" className="mt-1" checked={webrouterSources} disabled={isSubmitting}
+          <input type="checkbox" className="mt-1" checked={webrouterSources && !webrouterMissing}
+            disabled={isSubmitting || webrouterMissing}
             onChange={(event) => setWebrouterSources(event.target.checked)} />
           <span>
             Find possible sources with WebRouter
             <span className="block text-xs">
-              For unresolved references, send cited titles, authors, years and venues to external
-              search providers including Nimble. Results are for manual review only.
+              {webrouterMissing
+                ? 'Not available on this server. Install academic-refchecker[webrouter] to enable it.'
+                : `For unresolved references, send cited titles, authors, years and venues to external
+              search providers including Nimble. Results are for manual review only.`}
             </span>
           </span>
         </label>

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import InputSection from './InputSection'
 
 const mocks = vi.hoisted(() => ({
+  getWebrouterStatus: vi.fn(),
   startBatchCheck: vi.fn(),
   startCheck: vi.fn(),
   cancelCheckStore: vi.fn(),
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../../utils/api', () => ({
+  getWebrouterStatus: mocks.getWebrouterStatus,
   startBatchCheck: mocks.startBatchCheck,
   startBatchFileCheck: vi.fn(),
   startCheck: vi.fn(),
@@ -129,6 +131,7 @@ describe('InputSection bulk mode', () => {
       if (provider === 'paperclip') return 'paperclip-key'
       return null
     })
+    mocks.getWebrouterStatus.mockResolvedValue({ data: { available: true } })
     mocks.startBatchCheck.mockResolvedValue({
       data: {
         batch_id: 'batch-1',
@@ -158,6 +161,14 @@ describe('InputSection bulk mode', () => {
       expect.objectContaining({ webrouter_sources: true }),
     ))
     await waitFor(() => expect(option).not.toBeChecked())
+  })
+
+  it('disables the source lookup when the server lacks WebRouter', async () => {
+    mocks.getWebrouterStatus.mockResolvedValue({ data: { available: false } })
+    render(<InputSection />)
+    const option = screen.getByRole('checkbox', { name: /possible sources with WebRouter/i })
+    await waitFor(() => expect(option).toBeDisabled())
+    expect(screen.getByText(/Not available on this server/)).toBeInTheDocument()
   })
 
   it('forwards browser-stored keys when starting a bulk URL batch', async () => {

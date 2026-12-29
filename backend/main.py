@@ -24,6 +24,7 @@ from pydantic.fields import FieldInfo
 from pydantic import BaseModel
 import logging
 from refchecker.__version__ import __version__
+from refchecker.core.source_suggestions import MISSING_WEBROUTER, webrouter_available
 from refchecker.utils.database_config import DATABASE_BUILD_DEPENDENCIES, DATABASE_FILE_ALIASES, DATABASE_LABELS, DATABASE_UPDATE_ORDER, resolve_database_paths, resolve_database_update_paths
 
 # Fix Windows encoding issues with Unicode characters (e.g., Greek letters in paper titles).
@@ -1706,6 +1707,19 @@ async def version():
     return {"version": __version__}
 
 
+@app.get("/api/webrouter-sources/status")
+async def webrouter_sources_status(current_user: UserInfo = Depends(require_user)):
+    """Whether this server can run the optional source lookup."""
+    available = webrouter_available()
+    return {"available": available, "detail": None if available else MISSING_WEBROUTER}
+
+
+def _require_webrouter(requested: bool) -> None:
+    """Reject a requested source lookup this server cannot run."""
+    if requested and not webrouter_available():
+        raise HTTPException(status_code=400, detail=MISSING_WEBROUTER)
+
+
 # ---------------------------------------------------------------------------
 # Auth endpoints
 # ---------------------------------------------------------------------------
@@ -2261,12 +2275,12 @@ async def _can_access_presence_room(room_id: str, user_id: int) -> bool:
 
 
 async def _broadcast_check_event_to_batch_room(check_id: int, event_type: str, data: dict) -> None:
-    """Mirror a per-check realtime event (reference_result / summary_update) to
-    the batch's presence room so every team member viewing it gets it live (R26).
+    """Mirror a per-check realtime event (reference_result / source_suggestions /
+    summary_update) to the batch's presence room so every team member viewing it gets it live (R26).
 
     Best-effort + cheap: skips the DB lookup entirely when nobody is present in
     any batch room, and never raises into the check pipeline."""
-    if event_type not in ("reference_result", "summary_update"):
+    if event_type not in ("reference_result", "source_suggestions", "summary_update"):
         return
     try:
         info = await db.get_check_batch_team(check_id)
@@ -2401,6 +2415,7 @@ async def start_check(
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
         webrouter_sources = _form_default_value(webrouter_sources)
+        _require_webrouter(webrouter_sources)
         semantic_scholar_api_key = await _resolve_semantic_scholar_api_key(
             _form_default_value(semantic_scholar_api_key)
         )
@@ -4945,6 +4960,7 @@ async def start_batch_check(
                 status_code=400, 
                 detail=f"Batch size exceeds maximum of {MAX_BATCH_SIZE} papers"
             )
+        _require_webrouter(request.webrouter_sources)
         
         # Generate unique batch ID
         batch_id = str(uuid.uuid4())
@@ -5199,6 +5215,7 @@ async def start_batch_check_files(
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
         webrouter_sources = _form_default_value(webrouter_sources)
+        _require_webrouter(webrouter_sources)
 
         if not files or len(files) == 0:
             raise HTTPException(status_code=400, detail="No files provided")

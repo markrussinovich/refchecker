@@ -1,5 +1,6 @@
 """Optional links for manual review after verification."""
 
+import argparse
 import logging
 from time import monotonic
 from urllib.parse import urlsplit
@@ -10,12 +11,36 @@ from refchecker.utils.text_utils import calculate_title_similarity
 logger = logging.getLogger(__name__)
 SIMILARITY_THRESHOLD = get_config()["text_processing"]["similarity_threshold"]
 SEARCH_BUDGET_SECONDS = 15
+MISSING_WEBROUTER = (
+    "WebRouter is not installed. "
+    "Install academic-refchecker[webrouter] for source search."
+)
+
+
+def webrouter_available():
+    """Whether the optional dependency can be imported here."""
+    try:
+        import web_router  # type: ignore[import-not-found]  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+class _SourceOption(argparse.Action):
+    """Stop with an error when the requested lookup cannot run."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if not webrouter_available():
+            parser.error(MISSING_WEBROUTER)
+        setattr(namespace, self.dest, True)
 
 
 def add_source_option(parser):
     parser.add_argument(
         "--webrouter-sources",
-        action="store_true",
+        action=_SourceOption,
+        nargs=0,
+        default=False,
         help="Search unresolved references via WebRouter. Sends title, "
         "authors, year and venue to providers including Nimble.",
     )
@@ -133,9 +158,7 @@ def add_source_suggestions(records, *, cancelled=None):
     try:
         from web_router import WebRouter  # type: ignore[import-not-found]
     except ImportError:
-        logger.warning(
-            "Install academic-refchecker[webrouter] for source search."
-        )
+        logger.warning(MISSING_WEBROUTER)
         return
 
     try:

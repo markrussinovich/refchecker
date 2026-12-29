@@ -48,6 +48,7 @@ export const setAuthToken = (_token) => {}
 // fail-fast, not hang for the 90 s default. 5 s for liveness probes,
 // 8 s for auth bootstrap.
 export const health = () => api.get('/health', { timeout: 5000 })
+export const getWebrouterStatus = () => api.get('/webrouter-sources/status', { timeout: 8000 })
 
 export const getPaperAuthors = (checkId) => api.get(`/check/${checkId}/authors`)
 

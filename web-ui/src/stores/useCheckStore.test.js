@@ -121,4 +121,20 @@ describe('useCheckStore', () => {
     
     expect(result.current.status).toBe('completed')
   })
+
+  it('adds source suggestions without changing the reference verdict', async () => {
+    const { useCheckStore } = await import('./useCheckStore')
+    const { result } = renderHook(() => useCheckStore())
+    const source_suggestions = [{ title: 'A missing paper', url: 'https://example.org/paper' }]
+
+    act(() => {
+      result.current.startCheck('test-session-123')
+      useCheckStore.setState({ references: [{ index: 0, title: 'A missing paper', status: 'unverified' }] })
+      result.current.handleWebSocketMessage({ type: 'source_suggestions', index: 1, source_suggestions })
+    })
+
+    expect(result.current.references[0]).toEqual({
+      index: 0, title: 'A missing paper', status: 'unverified', source_suggestions,
+    })
+  })
 })

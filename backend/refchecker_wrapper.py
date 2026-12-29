@@ -2697,8 +2697,12 @@ class ProgressRefChecker:
                 await self._check_cancelled()
                 for result in results:
                     if result and result.get("source_suggestions") and self.progress_callback:
-                        # Updating links is not another sighting in the identity cache.
-                        await self.progress_callback("reference_result", result)
+                        # A separate event: shared batch rooms deliver each
+                        # reference_result once, so a second one would be dropped.
+                        await self.progress_callback("source_suggestions", {
+                            "index": result["index"],
+                            "source_suggestions": result["source_suggestions"],
+                        })
 
             # Per-stage extraction counts for the Summary chip
             # (Regex / LLM / Hallucination LLM). The deterministic

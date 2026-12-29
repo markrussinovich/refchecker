@@ -518,11 +518,13 @@ academic-refchecker --paper references.bib --webrouter-sources --report-file rev
 
 The same flag works with `--paper-list` and `refchecker-webui check`. In the web UI, select **Find possible sources with WebRouter** for the current submission. API clients can pass `webrouter_sources=true` for a single check or batch.
 
+The standard Docker image does not include WebRouter. Without the extra, the web UI disables the option and says why, the API rejects `webrouter_sources=true` with a 400 error, and the command line stops before checking. `GET /api/webrouter-sources/status` reports whether a server supports it.
+
 Search is off by default. Enabling it sends cited titles and available authors, years and venues to external search providers, including Nimble. Consider whether you can share that metadata before using it for an unpublished bibliography. WebRouter uses keyless search with environment credentials disabled. It does not receive the full manuscript or fetch the linked pages.
 
 The optional extra pins WebRouter to `0.19.0` because the order of keyless providers can change between releases. Each lookup requests five results. RefChecker keeps up to three distinct links whose titles meet its title similarity threshold. They appear under **Possible sources to review** and in the `source_suggestions` field in JSON and JSONL reports.
 
-Search has a 15-second budget per bibliography in the web app or per CLI run, including an entire `--paper-list`. Each lookup gets at most 10 seconds or the time remaining, whichever is shorter. When time runs out, you keep earlier matches. Missing dependencies, failed searches and unmatched titles leave the verification results unchanged.
+Search has a 15-second budget per bibliography in the web app or per CLI run, including an entire `--paper-list`. Each lookup gets at most 10 seconds or the time remaining, whichever is shorter. When time runs out, you keep earlier matches. Failed searches and unmatched titles leave the verification results unchanged.
 
 ## Hallucination Detection
 
