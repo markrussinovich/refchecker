@@ -1,7 +1,21 @@
 import { describe, it, expect } from 'vitest'
-import { formatDate, formatAuthors, truncate, formatFileSize, getStatusColors, formatReference, displayReferenceValue, exportReferenceAsBibtex, normalizeAuthors, isEtAlSentinel, hasEtAlSentinel, plural, countLabel } from './formatters'
+import { formatDate, formatAuthors, truncate, formatFileSize, getStatusColors, formatReference, displayReferenceValue, exportReferenceAsBibtex, normalizeAuthors, isEtAlSentinel, hasEtAlSentinel, plural, countLabel, filterIssuesForStyle, isCosmeticDifference } from './formatters'
 
 describe('formatters', () => {
+  it.each([
+    ['AIによる架空都市の降雪量予測', 'AIロボットと医療倫理'],
+    ['架空の論文題名', '実在する別の論文題名'],
+    ['・・・', '---'],
+  ])('keeps the title mismatch for "%s" visible', (cited, actual) => {
+    const error = { error_type: 'title', cited_value: cited, actual_value: actual }
+    expect(filterIssuesForStyle([error], {}, 'apa')).toEqual([error])
+  })
+
+  it('still treats title typography as cosmetic', () => {
+    expect(isCosmeticDifference('title', 'ＡＩロボットと医療倫理！', 'AIロボットと医療倫理')).toBe(true)
+    expect(isCosmeticDifference('title', 'ÉTUDES: a review', 'Etudes — a review')).toBe(true)
+  })
+
   describe('plural / countLabel', () => {
     it('uses the singular at exactly 1 and the plural everywhere else', () => {
       expect(plural(1, 'reference')).toBe('reference')

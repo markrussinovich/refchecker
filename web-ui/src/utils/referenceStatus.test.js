@@ -2,6 +2,29 @@ import { describe, expect, it } from 'vitest'
 import { buildReferenceSummary, computeReferenceStats, getEffectiveReferenceStatus, llmFoundMetadataMatchesCitation } from './referenceStatus'
 
 describe('referenceStatus', () => {
+  it.each([
+    ['AIによる架空都市の降雪量予測', 'AIロボットと医療倫理', false],
+    ['ＡＩロボットと医療倫理', 'AIロボットと医療倫理', true],
+    ['', '', false],
+  ])('compares the full LLM-found title for "%s"', (title, foundTitle, matches) => {
+    const reference = {
+      status: 'hallucination',
+      title,
+      authors: ['T. Author'],
+      year: 2019,
+      hallucination_assessment: {
+        verdict: 'LIKELY',
+        link: 'https://doi.org/10.7248/jjrhi.58.343',
+        found_title: foundTitle,
+        found_authors: 'T. Author',
+        found_year: '2019',
+      },
+    }
+
+    expect(llmFoundMetadataMatchesCitation(reference)).toBe(matches)
+    expect(getEffectiveReferenceStatus(reference, true)).toBe(matches ? 'verified' : 'hallucination')
+  })
+
   it('treats LLM-found matching metadata as verified, not hallucinated', () => {
     const reference = {
       status: 'hallucination',

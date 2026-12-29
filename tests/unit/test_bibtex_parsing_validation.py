@@ -350,6 +350,19 @@ class TestNumericBibTeXValues(unittest.TestCase):
                 else:
                     self.assertFalse(errors)
 
+    def test_bare_macros_and_page_ranges_are_preserved(self):
+        from refchecker.utils.bibtex_parser import parse_bibtex_entries
+
+        entry = (
+            '@article{y, title={T}, journal=jmlr, month=jan, year=2020, '
+            'pages=2980--2988, note="quoted", number=jan # "~1", volume={12}}'
+        )
+        fields = parse_bibtex_entries(entry)[0]['fields']
+        self.assertEqual(fields, {
+            'title': 'T', 'journal': 'jmlr', 'month': 'jan', 'year': '2020',
+            'pages': '2980--2988', 'note': 'quoted', 'volume': '12',
+        })
+
 
 if __name__ == '__main__':
     unittest.main()
