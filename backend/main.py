@@ -24,6 +24,7 @@ from pydantic.fields import FieldInfo
 from pydantic import BaseModel
 import logging
 from refchecker.__version__ import __version__
+from refchecker.core.source_suggestions import MISSING_WEBROUTER, webrouter_available
 from refchecker.utils.database_config import DATABASE_BUILD_DEPENDENCIES, DATABASE_FILE_ALIASES, DATABASE_LABELS, DATABASE_UPDATE_ORDER, resolve_database_paths, resolve_database_update_paths
 
 # Fix Windows encoding issues with Unicode characters (e.g., Greek letters in paper titles).
@@ -1326,6 +1327,7 @@ class BatchUrlsRequest(BaseModel):
     # multi_run.run_detectors (compare); empty/1 keeps the single-detector path.
     ai_detection_detectors: Optional[List[str]] = None
     detection_mode: str = "both"
+    webrouter_sources: bool = False
 
 
 class TeamCreate(BaseModel):
@@ -1703,6 +1705,19 @@ async def health():
 async def version():
     """Return server/CLI version from refchecker package."""
     return {"version": __version__}
+
+
+@app.get("/api/webrouter-sources/status")
+async def webrouter_sources_status(current_user: UserInfo = Depends(require_user)):
+    """Whether this server can run the optional source lookup."""
+    available = webrouter_available()
+    return {"available": available, "detail": None if available else MISSING_WEBROUTER}
+
+
+def _require_webrouter(requested: bool) -> None:
+    """Reject a requested source lookup this server cannot run."""
+    if requested and not webrouter_available():
+        raise HTTPException(status_code=400, detail=MISSING_WEBROUTER)
 
 
 # ---------------------------------------------------------------------------
@@ -2260,12 +2275,12 @@ async def _can_access_presence_room(room_id: str, user_id: int) -> bool:
 
 
 async def _broadcast_check_event_to_batch_room(check_id: int, event_type: str, data: dict) -> None:
-    """Mirror a per-check realtime event (reference_result / summary_update) to
-    the batch's presence room so every team member viewing it gets it live (R26).
+    """Mirror a per-check realtime event (reference_result / source_suggestions /
+    summary_update) to the batch's presence room so every team member viewing it gets it live (R26).
 
     Best-effort + cheap: skips the DB lookup entirely when nobody is present in
     any batch room, and never raises into the check pipeline."""
-    if event_type not in ("reference_result", "summary_update"):
+    if event_type not in ("reference_result", "source_suggestions", "summary_update"):
         return
     try:
         info = await db.get_check_batch_team(check_id)
@@ -2355,6 +2370,7 @@ async def start_check(
     # collects the repeats into a list; >1 routes through the compare path.
     ai_detection_detectors: Optional[List[str]] = Form(None),
     detection_mode: str = Form("both"),
+    webrouter_sources: bool = Form(False),
     current_user: UserInfo = Depends(require_user),
     http_request: Request = None,
 ):
@@ -2398,6 +2414,8 @@ async def start_check(
         ai_detection_consent = _form_default_value(ai_detection_consent)
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
+        webrouter_sources = _form_default_value(webrouter_sources)
+        _require_webrouter(webrouter_sources)
         semantic_scholar_api_key = await _resolve_semantic_scholar_api_key(
             _form_default_value(semantic_scholar_api_key)
         )
@@ -2616,6 +2634,7 @@ async def start_check(
                 ai_detection_detectors=ai_detection_detectors,
                 paperclip_api_key=paperclip_api_key,
                 detection_mode=detection_mode,
+                webrouter_sources=webrouter_sources,
             )
         )
         slot_acquired = False  # ownership transferred to run_check's finally block
@@ -2664,6 +2683,7 @@ async def run_check(
     ai_detection_detectors: Optional[List[str]] = None,
     paperclip_api_key: Optional[str] = None,
     detection_mode: str = "both",
+    webrouter_sources: bool = False,
 ):
     """
     Run reference check in background and emit progress updates
@@ -2793,6 +2813,7 @@ async def run_check(
             ai_detection_detectors=ai_detection_detectors,
             paperclip_api_key=paperclip_api_key,
             detection_mode=detection_mode,
+            webrouter_sources=webrouter_sources,
         )
 
         # Run the check
@@ -4939,6 +4960,7 @@ async def start_batch_check(
                 status_code=400, 
                 detail=f"Batch size exceeds maximum of {MAX_BATCH_SIZE} papers"
             )
+        _require_webrouter(request.webrouter_sources)
         
         # Generate unique batch ID
         batch_id = str(uuid.uuid4())
@@ -5106,6 +5128,7 @@ async def start_batch_check(
                     ai_detection_service=request.ai_detection_service,
                     ai_detection_detectors=getattr(request, 'ai_detection_detectors', None),
                     detection_mode=getattr(request, 'detection_mode', 'both'),
+                    webrouter_sources=request.webrouter_sources,
                     paperclip_api_key=paperclip_api_key,
                 )
             )
@@ -5163,6 +5186,7 @@ async def start_batch_check_files(
     # collects the repeats into a list; >1 routes through the compare path.
     ai_detection_detectors: Optional[List[str]] = Form(None),
     detection_mode: str = Form("both"),
+    webrouter_sources: bool = Form(False),
     current_user: UserInfo = Depends(require_user),
     http_request: Request = None,
 ):
@@ -5190,6 +5214,8 @@ async def start_batch_check_files(
         ai_detection_consent = _form_default_value(ai_detection_consent)
         ai_detection_service = _form_default_value(ai_detection_service)
         detection_mode = _form_default_value(detection_mode)
+        webrouter_sources = _form_default_value(webrouter_sources)
+        _require_webrouter(webrouter_sources)
 
         if not files or len(files) == 0:
             raise HTTPException(status_code=400, detail="No files provided")
@@ -5384,6 +5410,7 @@ async def start_batch_check_files(
                     ai_detection_detectors=ai_detection_detectors,
                     paperclip_api_key=paperclip_api_key,
                     detection_mode=detection_mode,
+                    webrouter_sources=webrouter_sources,
                 )
             )
             active_checks[session_id] = {

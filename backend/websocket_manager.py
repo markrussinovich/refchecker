@@ -233,8 +233,9 @@ class PresenceManager:
         logger.info(f"Presence leave: user {user.get('user_id')} -> room {room_id}")
 
     async def broadcast_to_room(self, room_id: str, message_type: str, data: dict):
-        """Fan a live event (reference_result / summary_update) out to every
-        socket present in a room, regardless of which session opened it (R26).
+        """Fan a live event (reference_result / source_suggestions /
+        summary_update) out to every socket present in a room, regardless of
+        which session opened it (R26).
 
         Used so a batch shared with a team streams results to every team member
         viewing the same ``batch-{id}`` room, not just the owner's session. A

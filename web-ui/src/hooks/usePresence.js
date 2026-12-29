@@ -5,7 +5,8 @@ import { useHistoryStore } from '../stores/useHistoryStore'
 import { logger } from '../utils/logger'
 
 /**
- * Route a live per-check event (reference_result / summary_update) the server
+ * Route a live per-check event (reference_result / source_suggestions /
+ * summary_update) the server
  * fanned out over a batch's presence room into the history store, keyed by the
  * event's own `check_id` (R26). This is the team-member / non-owner half of
  * live collaboration: the member never opened a check-progress ("manager")
@@ -35,6 +36,14 @@ function routeBatchRoomEvent(msg, seen) {
     history.updateHistoryReference(checkId, refIndex, {
       ...refData,
       status: msg.status || 'checked',
+    })
+    return true
+  }
+
+  // Suggestions arrive after the reference's result, so they skip its dedup.
+  if (msg.type === 'source_suggestions' && typeof msg.index === 'number') {
+    history.updateHistoryReference(checkId, msg.index - 1, {
+      source_suggestions: msg.source_suggestions,
     })
     return true
   }
@@ -98,7 +107,7 @@ export function usePresence(roomId) {
         // Presence roster events (presence_state/join/leave) carry `users`.
         if (Array.isArray(msg.users)) setUsers(msg.users)
         // Live per-check results the server fanned out to this batch room
-        // (reference_result / summary_update) — route them into the stores so
+        // (reference_result / source_suggestions / summary_update) — route them into the stores so
         // team members see the stream, not just presence avatars (R26).
         else routeBatchRoomEvent(msg, seenRef.current)
       },

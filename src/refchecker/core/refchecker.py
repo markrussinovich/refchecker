@@ -47,6 +47,9 @@ import csv
 import subprocess
 from refchecker.core.hallucination_policy import should_check_hallucination, assess_hallucination
 from refchecker.core.report_builder import ReportBuilder
+from refchecker.core.source_suggestions import (
+    add_source_option, add_source_suggestions, source_lines,
+)
 from refchecker.checkers.local_semantic_scholar import LocalNonArxivReferenceChecker
 from refchecker.utils.text_utils import (clean_author_name, clean_title, clean_title_basic,
                        normalize_text as common_normalize_text,
@@ -306,7 +309,9 @@ class ArxivReferenceChecker:
                  report_file=None, report_format='json', cache_dir=None,
                  db_paths=None, database_directory=None,
                  # Deprecated parameters kept for backward compatibility
-                 scan_mode='standard', only_flagged=False):
+                 scan_mode='standard', only_flagged=False,
+                 webrouter_sources=False):
+        self.webrouter_sources = webrouter_sources
         # Initialize the reference checker for non-arXiv references
         self.fatal_error = False
         self.fatal_error_message = None
@@ -3992,6 +3997,12 @@ class ArxivReferenceChecker:
             self.errors.append(error_entry)
             return error_entry
                 
+    def suggest_sources(self):
+        add_source_suggestions(self.errors)
+        for record in self.errors:
+            for line in source_lines(record):
+                print(line)
+
     def write_all_errors_to_file(self):
         """
         Write all accumulated errors to the output file at the end of the run
@@ -4048,6 +4059,9 @@ class ArxivReferenceChecker:
                     f.write(f"Type: {emoji} {error_entry['error_type']}\n")
                     f.write(f"Details: {error_entry['error_details']}\n\n")
                     
+                    for line in source_lines(error_entry):
+                        f.write(line + "\n")
+
                     # Show raw text of the original reference
                     if error_entry.get('ref_raw_text'):
                         f.write("RAW REFERENCE TEXT:\n")
@@ -4433,6 +4447,9 @@ class ArxivReferenceChecker:
                         logger.warning(f"Could not remove output file: {e}")
         
         # Print final summary to console (only if no fatal error occurred)
+        if not self.fatal_error and self.webrouter_sources:
+            self.suggest_sources()
+
         structured_payload = None
         if not self.fatal_error:
             if self.single_paper_mode:
@@ -7810,6 +7827,7 @@ def main():
                         help="Path to output file for reference discrepancies (default: reference_errors.txt if flag provided, no file if not provided)")
     parser.add_argument("--report-file", type=str,
                         help="Write structured results to a file (JSON, CSV, or text)")
+    add_source_option(parser)
     parser.add_argument("--report-format", choices=["text", "json", "jsonl", "csv"], default='json',
                         help="Report format (default: json)")
     
@@ -7971,6 +7989,7 @@ def main():
             max_workers=args.max_workers,
             report_file=args.report_file,
             report_format=report_format,
+            webrouter_sources=args.webrouter_sources,
             cache_dir=args.cache,
         )
         

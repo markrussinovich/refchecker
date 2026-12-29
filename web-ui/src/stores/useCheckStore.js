@@ -566,6 +566,11 @@ export const useCheckStore = create((set, get) => ({
             status: data.status || 'checked',
           })
           break
+        case 'source_suggestions':
+          historyStore.updateHistoryReference(checkIdForMessage, data.index - 1, {
+            source_suggestions: data.source_suggestions,
+          })
+          break
         case 'summary_update':
           historyStore.updateHistoryProgress(checkIdForMessage, {
             status: 'in_progress',
@@ -726,6 +731,18 @@ export const useCheckStore = create((set, get) => ({
           })
         }
         break
+
+      case 'source_suggestions': {
+        const refIndex = data.index - 1
+        const { source_suggestions } = data
+        set(state => ({
+          references: state.references.map((ref, i) =>
+            i === refIndex ? { ...ref, source_suggestions } : ref
+          )
+        }))
+        useHistoryStore.getState().updateHistoryReference(store.currentCheckId, refIndex, { source_suggestions })
+        break
+      }
         
       case 'summary_update':
         // Batch stats + statusMessage into a single set() call

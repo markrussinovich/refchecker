@@ -74,7 +74,7 @@ class CheckStatus(str, Enum):
 
 class WebSocketMessage(BaseModel):
     """WebSocket message format"""
-    type: str  # 'started', 'progress', 'reference_result', 'summary_update', 'completed', 'error'
+    type: str  # 'started', 'progress', 'reference_result', 'source_suggestions', 'summary_update', 'completed', 'error'
     data: Dict[str, Any]
 
 
