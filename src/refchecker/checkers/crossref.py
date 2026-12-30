@@ -35,6 +35,7 @@ from refchecker.utils.text_utils import (
     normalize_author_name, normalize_text, clean_title_basic, find_best_match,
     is_name_match, compare_authors, clean_title_for_search,
     compare_titles_with_latex_cleaning, are_venues_substantially_different,
+    calculate_title_similarity, strip_latex_commands,
 )
 from refchecker.utils.error_utils import (
     format_year_mismatch, format_doi_mismatch, format_title_mismatch,
@@ -652,6 +653,12 @@ class CrossRefReferenceChecker:
 
         work_data = _normalize_crossref_work(work_data)
         work_title = work_data.get('title', '')
+        # CrossRef may keep the subtitle in a separate field
+        subtitle = work_data.get('subtitle', '')
+        if title and work_title and subtitle:
+            full_title = f"{work_title.rstrip(': ')}: {subtitle}"
+            if calculate_title_similarity(strip_latex_commands(title), full_title) >= SIMILARITY_THRESHOLD:
+                work_title = work_data['title'] = full_title
         if title and work_title and compare_titles_with_latex_cleaning(title, work_title) < SIMILARITY_THRESHOLD:
             errors.append({
                 'error_type': 'title',

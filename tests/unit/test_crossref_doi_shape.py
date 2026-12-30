@@ -94,3 +94,38 @@ class TestDoiLookupShape:
         corrected = {'title': verified['title']}
         assert corrected['title'] == 'Toward unique identifiers'
         assert '[' not in str(corrected['title'])
+
+
+class TestSubtitle:
+    WORK = {
+        **RAW_MESSAGE,
+        'title': ['Unique identifiers'],
+        'subtitle': ['A practical guide for digital libraries'],
+    }
+
+    def _verify(self, title):
+        checker = CrossRefReferenceChecker()
+        checker.cache_dir = None
+        with patch.object(checker, '_get_work_by_doi_uncached', return_value=dict(self.WORK)):
+            verified, errors, _url = checker.verify_reference({
+                'title': title,
+                'authors': [],
+                'year': 1999,
+                'doi': '10.1109/5.771073',
+            })
+        return verified['title'], [e for e in errors if e.get('error_type') == 'title']
+
+    @pytest.mark.parametrize('title', [
+        'Unique identifiers: A practical guide for digital libraries',
+        'Unique identifiers',
+    ])
+    def test_title_matches_with_or_without_subtitle(self, title):
+        assert self._verify(title) == (title, [])
+
+    def test_braces_in_title(self):
+        _title, errors = self._verify('Unique {identifiers}: A practical guide for {Digital Libraries}')
+        assert errors == []
+
+    def test_different_subtitle_is_still_reported(self):
+        _title, errors = self._verify('Unique identifiers: Lessons from a decade of hospital records')
+        assert len(errors) == 1

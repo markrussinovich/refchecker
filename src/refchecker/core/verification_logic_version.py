@@ -45,8 +45,9 @@ History:
         macro or page range is no longer treated as missing.
     11 - Title verification preserves non-Latin letters, and cached verdicts
          are reused only for matching cited titles.
+    12 - CrossRef's separate subtitle field is used when comparing titles.
 """
 
-VERIFICATION_LOGIC_VERSION = 11
+VERIFICATION_LOGIC_VERSION = 12
 
 __all__ = ["VERIFICATION_LOGIC_VERSION"]
