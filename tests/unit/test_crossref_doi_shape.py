@@ -94,3 +94,34 @@ class TestDoiLookupShape:
         corrected = {'title': verified['title']}
         assert corrected['title'] == 'Toward unique identifiers'
         assert '[' not in str(corrected['title'])
+
+
+class TestHtmlEntities:
+    WORK = {**RAW_MESSAGE, 'container-title': ['Information Processing &amp; Management']}
+
+    def _venue_warnings(self, venue):
+        checker = CrossRefReferenceChecker()
+        checker.cache_dir = None
+        with patch.object(checker, '_get_work_by_doi_uncached', return_value=dict(self.WORK)):
+            _verified, errors, _url = checker.verify_reference({
+                'title': 'Toward unique identifiers',
+                'authors': [],
+                'year': 1999,
+                'venue': venue,
+                'doi': '10.1109/5.771073',
+            })
+        return [e for e in errors if e.get('warning_type') == 'venue']
+
+    def test_entities_are_decoded(self):
+        out = _normalize_crossref_work(self.WORK)
+        assert out['container-title'] == 'Information Processing & Management'
+
+    @pytest.mark.parametrize('venue', [
+        'Information Processing \\& Management',
+        'Information Processing & Management',
+    ])
+    def test_ampersand_is_not_a_venue_mismatch(self, venue):
+        assert self._venue_warnings(venue) == []
+
+    def test_different_venue_is_still_reported(self):
+        assert len(self._venue_warnings('Psychological Review')) == 1
