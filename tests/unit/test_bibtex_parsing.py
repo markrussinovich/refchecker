@@ -212,6 +212,19 @@ url={https://example.com}
         # Should still return something reasonable
         self.assertGreaterEqual(len(authors), 1)
     
+    def test_bibtex_author_suffix(self):
+        """Test that "Lastname, Jr., Firstname" stays a single author"""
+        test_cases = [
+            ('Doe, Jr., John A.', ['Doe Jr., John A.']),
+            ('Doe, Jr., John A. and Smith, Mary', ['Doe Jr., John A.', 'Smith, Mary']),
+            ('Smith, Mary and Doe, III, John', ['Smith, Mary', 'Doe III, John']),
+            ('Smith, J, Jones, B', ['Smith, J', 'Jones, B']),
+            ('Smith, V. and Doe, J.', ['Smith, V.', 'Doe, J.']),
+        ]
+        for author_text, expected in test_cases:
+            with self.subTest(author_text=author_text):
+                self.assertEqual(parse_authors_with_initials(author_text), expected)
+
     def test_bibtex_quote_stripping(self):
         """Test that quotes are properly stripped from BibTeX field values (regression test)"""
         # Test the specific case that was failing with quotes in field values

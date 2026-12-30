@@ -167,6 +167,10 @@ def normalize_text(text):
     return text.lower()
 
 
+# Case-sensitive so the initials "JR" don't match; "V" is usually an initial.
+_NAME_SUFFIX_PATTERN = r'(?:(?:Jr|Sr)\b\.?|(?:II|III|IV)\b)'
+
+
 def parse_authors_with_initials(authors_text):
     """
     Parse author list that may contain initials, handling various formats:
@@ -194,6 +198,9 @@ def parse_authors_with_initials(authors_text):
     # This fixes cases like "Hochreiter, Sepp and Schmidhuber, J{\"u}rgen" 
     # which should parse as 2 authors, not get split incorrectly due to LaTeX braces
     authors_text = strip_latex_commands(authors_text)
+
+    # "Lastname, Jr., Firstname" -> "Lastname Jr., Firstname"
+    authors_text = re.sub(rf',\s*({_NAME_SUFFIX_PATTERN})\s*,', r' \1,', authors_text)
     
     # Fix spacing around periods in initials (e.g., "Y . Li" -> "Y. Li") before parsing
     authors_text = re.sub(r'(\w)\s+\.', r'\1.', authors_text)
@@ -398,7 +405,8 @@ def parse_authors_with_initials(authors_text):
         lastname, firstname = parts
         # Pattern for surnames: capitalized word(s), possibly hyphenated or compound
         # But exclude common patterns that suggest multiple authors like "Other Author"
-        surname_pattern = r'^[A-Z][a-zA-Z\-\']+$'  # Single surname word (no spaces to avoid "Other Author")
+        # Single surname word (no spaces to avoid "Other Author"), optionally with a suffix
+        surname_pattern = rf"^[A-Z][a-zA-Z\-']+(?:\s+{_NAME_SUFFIX_PATTERN})?$"
         # Pattern for first names or initials: either full names or initials with periods
         # Accept both full names like "David R" and initials like "A. C"
         firstname_pattern = r'^[A-Z]([a-zA-Z\s\-\'.]*|\.(\s+[A-Z]\.?)*\s*)$'  # Full names or initials
@@ -3300,6 +3308,17 @@ def _initials_cover_distinct_tokens(initials, tokens) -> bool:
     return assign(0)
 
 
+def _split_name_suffix(name: str) -> tuple:
+    """Split 'John Doe Jr.' or 'Doe Jr., John' into (name, 'jr')."""
+    match = re.search(rf'(?<=\w)[.,]?\s+({_NAME_SUFFIX_PATTERN})(?=\s*(?:,|$))', name)
+    if not match:
+        return name, ''
+    base = name[:match.start()] + name[match.end():]
+    if len(base.replace(',', ' ').split()) < 2:
+        return name, ''  # "Smith II" is more likely initials
+    return base, match.group(1).rstrip('.').lower()
+
+
 def enhanced_name_match(name1: str, name2: str) -> bool:
     """
     Enhanced name matching that handles initial-to-full-name and surname variations.
@@ -3335,6 +3354,13 @@ def enhanced_name_match(name1: str, name2: str) -> bool:
     # the intended tokens. No-op for normal names.
     name1 = _deglue_leading_initial(name1)
     name2 = _deglue_leading_initial(name2)
+
+    # A suffix missing on one side is fine; Jr. vs Sr. is not
+    base1, suffix1 = _split_name_suffix(name1)
+    base2, suffix2 = _split_name_suffix(name2)
+    if (suffix1 or suffix2) and (not suffix1 or not suffix2 or suffix1 == suffix2):
+        if enhanced_name_match(base1, base2):
+            return True
 
     # First try the existing matching logic
     if is_name_match(name1, name2):

@@ -187,6 +187,18 @@ class TestEnhancedNameMatching(unittest.TestCase):
         self.assertTrue(enhanced_name_match("Erran Li Li", "Li Erran Li"))
         self.assertTrue(enhanced_name_match("Li Erran Li", "Erran Li Li"))
 
+    def test_name_suffix(self):
+        """A suffix may be missing on one side, but Jr. and Sr. are different people."""
+        self.assertTrue(enhanced_name_match("Doe Jr., John A.", "John A Doe"))
+        self.assertTrue(enhanced_name_match("John A. Doe", "John A. Doe Jr."))
+        self.assertFalse(enhanced_name_match("John A. Doe Jr.", "John A. Doe Sr."))
+        self.assertFalse(enhanced_name_match("Doe Jr., John A.", "Robert Doe"))
+
+    def test_missing_author_with_suffix_present(self):
+        """A missing author is still reported when another one has a suffix."""
+        match_result, _ = compare_authors(["Doe Jr., John A."], ["John A Doe", "Mary Smith"])
+        self.assertFalse(match_result)
+
     def test_compare_authors_with_reordered_name_et_al(self):
         """Author list with 'Erran Li Li' vs 'Li Erran Li' and et al should match."""
         cited = ["Manling Li", "Tony Lee", "Erran Li Li", "Ruohan Zhang", "et al"]
