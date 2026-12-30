@@ -24,6 +24,7 @@ Usage:
     verified_data, errors, url = checker.verify_reference(reference)
 """
 
+import html
 import requests
 import time
 import logging
@@ -58,6 +59,8 @@ def _normalize_crossref_work(work: Optional[Dict[str, Any]]) -> Optional[Dict[st
     `['Attention Is All You Need']`, and any consumer calling `.strip()` on it
     raises `AttributeError`.
 
+    These fields are also HTML-escaped ("Protein &amp; Cell"), so unescape them.
+
     Normalizing here keeps the returned shape identical no matter which lookup
     path found the work.
     """
@@ -67,7 +70,9 @@ def _normalize_crossref_work(work: Optional[Dict[str, Any]]) -> Optional[Dict[st
     for key in ('title', 'container-title', 'short-container-title', 'subtitle'):
         value = normalized.get(key)
         if isinstance(value, list):
-            normalized[key] = str(value[0]) if value else ''
+            value = str(value[0]) if value else ''
+        if isinstance(value, str):
+            normalized[key] = html.unescape(value)
     return normalized
 
 # Get configuration
